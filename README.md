@@ -6,10 +6,10 @@ Website: [vkvspriyaresidency.in](https://vkvspriyaresidency.in/)
 
 ## Download & Install APK
 
-Download the ready-to-install Android APK directly from the **Latest Release**:
+Download the ready-to-install Android APK directly from this repository:
 
-- **[Download VKV-Register-v1.0.0-debug.apk](https://github.com/ebeyjohn/priya-residency-register/releases/download/v1.0.0/VKV-Register-v1.0.0-debug.apk)** (17 MB, Android 8.0 / API 26+)
-- All releases: [GitHub Releases](https://github.com/ebeyjohn/priya-residency-register/releases/latest)
+- **[Download VKV-Register-v1.0.0-debug.apk](https://github.com/ebeyjohn/priya-residency-register/raw/main/releases/VKV-Register-v1.0.0-debug.apk)** (17 MB, Android 8.0 / API 26+)
+- Browse file: [releases/VKV-Register-v1.0.0-debug.apk](./releases/VKV-Register-v1.0.0-debug.apk)
 
 **How to install on your phone:**
 1. Open the download link above on your Android phone.
