@@ -61,11 +61,34 @@ class WeeklyBackupWorker(
             drive.uploadFile(token, folderId, csvName, "text/csv", csvBytes)
             drive.uploadFile(token, folderId, dbName, "application/x-sqlite3", dbSnapshot.readBytes())
 
-            val summary = "Backed up ${entries.size} entries to Google Drive ($jsonName)"
+            // Incrementally back up new guest ID proof photos into a subfolder
+            val storedPhotos = `in`.vkvspriyaresidency.register.util.IdPhotoStorage.listStoredPhotos(applicationContext)
+            var uploadedPhotos = 0
+            if (storedPhotos.isNotEmpty()) {
+                runCatching {
+                    val photosFolderId = drive.ensureSubFolder(
+                        token,
+                        folderId,
+                        `in`.vkvspriyaresidency.register.util.IdPhotoStorage.PHOTOS_DIR_NAME
+                    )
+                    val existingNames = drive.listFileNamesInFolder(token, photosFolderId)
+                    for (photo in storedPhotos) {
+                        if (photo.name !in existingNames) {
+                            runCatching {
+                                drive.uploadFile(token, photosFolderId, photo.name, "image/jpeg", photo.readBytes())
+                                uploadedPhotos++
+                            }
+                        }
+                    }
+                }
+            }
+
+            val photoNote = if (uploadedPhotos > 0) " + $uploadedPhotos new ID photo${if (uploadedPhotos == 1) "" else "s"}" else ""
+            val summary = "Backed up ${entries.size} entries$photoNote to Google Drive ($jsonName)"
             prefs.recordBackupResult(success = true, summary = summary, fileName = jsonName)
             notifyUser(
                 title = "Weekly Backup Complete",
-                body = "${entries.size} room registration entries saved to Google Drive."
+                body = "${entries.size} entries$photoNote saved to Google Drive."
             )
             Result.success()
         } catch (ex: Exception) {

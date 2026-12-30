@@ -6,7 +6,7 @@ import org.json.JSONObject
 import java.time.LocalDate
 
 object BackupSerializer {
-    private const val BACKUP_FORMAT_VERSION = 1
+    private const val BACKUP_FORMAT_VERSION = 2
 
     fun toJson(entries: List<RoomRegistration>, exportedAtMillis: Long = System.currentTimeMillis()): String {
         val root = JSONObject()
@@ -29,6 +29,7 @@ object BackupSerializer {
             obj.put("bookingSource", e.bookingSource)
             obj.put("idProofType", e.idProofType)
             obj.put("idProofNumber", e.idProofNumber)
+            obj.put("idProofPhotoPath", e.idProofPhotoPath)
             obj.put("homeCity", e.homeCity)
             obj.put("purposeOfVisit", e.purposeOfVisit)
             obj.put("vehicleNumber", e.vehicleNumber)
@@ -64,6 +65,7 @@ object BackupSerializer {
                     bookingSource = obj.optString("bookingSource", "WhatsApp / Direct"),
                     idProofType = obj.optString("idProofType", "Aadhaar"),
                     idProofNumber = obj.optString("idProofNumber", ""),
+                    idProofPhotoPath = obj.optString("idProofPhotoPath", ""),
                     homeCity = obj.optString("homeCity", ""),
                     purposeOfVisit = obj.optString("purposeOfVisit", ""),
                     vehicleNumber = obj.optString("vehicleNumber", ""),
@@ -86,7 +88,7 @@ object BackupSerializer {
             listOf(
                 "ID", "Unit", "Guest Name", "Phone", "Guests",
                 "Check-In", "Check-Out", "Nights", "Stay Type", "Booking Source",
-                "ID Proof Type", "ID Proof Number", "Home City", "Purpose", "Vehicle No",
+                "ID Proof Type", "ID Proof Number", "ID Proof Photo", "Home City", "Purpose", "Vehicle No",
                 "Total (INR)", "Advance Paid (INR)", "Balance Due (INR)",
                 "Payment Mode", "Payment Status", "Status", "Notes"
             ).joinToString(",") { csvEscape(it) }
@@ -106,6 +108,7 @@ object BackupSerializer {
                     e.bookingSource,
                     e.idProofType,
                     e.idProofNumber,
+                    e.idProofPhotoPath,
                     e.homeCity,
                     e.purposeOfVisit,
                     e.vehicleNumber,

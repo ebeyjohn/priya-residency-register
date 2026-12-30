@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import `in`.vkvspriyaresidency.register.data.AppConstants
 import `in`.vkvspriyaresidency.register.data.RoomRegistration
+import `in`.vkvspriyaresidency.register.ui.components.IdProofPhotoDialog
 import `in`.vkvspriyaresidency.register.ui.components.KpiMiniCard
 import `in`.vkvspriyaresidency.register.ui.components.StatusPill
 import `in`.vkvspriyaresidency.register.ui.components.UnitStatusChip
@@ -86,6 +88,7 @@ fun RegisterScreen(
 ) {
     val context = LocalContext.current
     var pendingDelete by remember { mutableStateOf<RoomRegistration?>(null) }
+    var viewingPhotoEntry by remember { mutableStateOf<RoomRegistration?>(null) }
 
     val activeToday = remember(allEntries) { allEntries.filter { it.isActiveToday() } }
     val occupiedUnits = remember(activeToday) { activeToday.map { it.unitCode }.toSet() }
@@ -249,6 +252,7 @@ fun RegisterScreen(
                     onCheckOut = { onCheckOut(entry) },
                     onMarkPaid = { onMarkPaid(entry) },
                     onDelete = { pendingDelete = entry },
+                    onViewIdPhoto = { viewingPhotoEntry = entry },
                     onCall = {
                         if (entry.phone.isNotBlank()) {
                             context.startActivity(
@@ -270,6 +274,20 @@ fun RegisterScreen(
                 )
             }
         }
+    }
+
+    viewingPhotoEntry?.let { entry ->
+        val idMeta = buildList {
+            add(entry.unitCode)
+            if (entry.idProofType.isNotBlank()) add(entry.idProofType)
+            if (entry.idProofNumber.isNotBlank()) add(entry.idProofNumber)
+        }.joinToString(" · ")
+        IdProofPhotoDialog(
+            fileName = entry.idProofPhotoPath,
+            title = "${entry.guestName} — ID Proof",
+            subtitle = idMeta,
+            onDismiss = { viewingPhotoEntry = null }
+        )
     }
 
     pendingDelete?.let { entry ->
@@ -301,6 +319,7 @@ private fun RegistrationCard(
     onCheckOut: () -> Unit,
     onMarkPaid: () -> Unit,
     onDelete: () -> Unit,
+    onViewIdPhoto: () -> Unit,
     onCall: () -> Unit,
     onWhatsApp: () -> Unit
 ) {
@@ -450,7 +469,7 @@ private fun RegistrationCard(
                 }
             }
 
-            if (entry.status == "Checked In" || entry.balanceDue > 0.0 || entry.phone.isNotBlank()) {
+            if (entry.status == "Checked In" || entry.balanceDue > 0.0 || entry.phone.isNotBlank() || entry.idProofPhotoPath.isNotBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
@@ -458,6 +477,18 @@ private fun RegistrationCard(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (entry.idProofPhotoPath.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = onViewIdPhoto,
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) {
+                            Icon(Icons.Outlined.Badge, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("ID Photo", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                     if (entry.status == "Checked In") {
                         OutlinedButton(
                             onClick = onCheckOut,

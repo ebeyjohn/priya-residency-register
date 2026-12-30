@@ -205,6 +205,110 @@ class GoogleDriveRestClient(
         }
     }
 
+    suspend fun ensureSubFolder(
+        token: String,
+        parentFolderId: String,
+        folderName: String
+    ): String = withContext(Dispatchers.IO) {
+        val safeName = folderName.replace("'", "\\'")
+        val query = "name='$safeName' and '$parentFolderId' in parents " +
+            "and mimeType='application/vnd.google-apps.folder' and trashed=false"
+        val searchUrl = "https://www.googleapis.com/drive/v3/files?q=" +
+            URLEncoder.encode(query, "UTF-8") + "&fields=files(id,name)&pageSize=5"
+
+        val searchConn = (URL(searchUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("Authorization", "Bearer $token")
+            connectTimeout = 15000
+            readTimeout = 15000
+        }
+        try {
+            val code = searchConn.responseCode
+            val text = (if (code in 200..299) searchConn.inputStream else searchConn.errorStream)
+                ?.bufferedReader()?.readText().orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("Drive subfolder search failed ($code): $text")
+            }
+            val files = JSONObject(text).optJSONArray("files")
+            if (files != null && files.length() > 0) {
+                return@withContext files.getJSONObject(0).getString("id")
+            }
+        } finally {
+            searchConn.disconnect()
+        }
+
+        val createUrl = "https://www.googleapis.com/drive/v3/files?fields=id"
+        val meta = JSONObject().apply {
+            put("name", folderName)
+            put("mimeType", "application/vnd.google-apps.folder")
+            put("parents", org.json.JSONArray().put(parentFolderId))
+        }.toString()
+
+        val createConn = (URL(createUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Authorization", "Bearer $token")
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            connectTimeout = 15000
+            readTimeout = 15000
+        }
+        try {
+            createConn.outputStream.use { it.write(meta.toByteArray(StandardCharsets.UTF_8)) }
+            val code = createConn.responseCode
+            val text = (if (code in 200..299) createConn.inputStream else createConn.errorStream)
+                ?.bufferedReader()?.readText().orEmpty()
+            if (code !in 200..299) {
+                throw IllegalStateException("Could not create Drive subfolder ($code): $text")
+            }
+            return@withContext JSONObject(text).getString("id")
+        } finally {
+            createConn.disconnect()
+        }
+    }
+
+    suspend fun listFileNamesInFolder(
+        token: String,
+        folderId: String
+    ): Set<String> = withContext(Dispatchers.IO) {
+        val names = HashSet<String>()
+        var pageToken: String? = null
+        do {
+            val query = "'$folderId' in parents and trashed=false"
+            val urlBuilder = StringBuilder("https://www.googleapis.com/drive/v3/files?q=")
+                .append(URLEncoder.encode(query, "UTF-8"))
+                .append("&pageSize=1000&fields=nextPageToken,files(name)")
+            if (!pageToken.isNullOrBlank()) {
+                urlBuilder.append("&pageToken=").append(URLEncoder.encode(pageToken, "UTF-8"))
+            }
+            val conn = (URL(urlBuilder.toString()).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Authorization", "Bearer $token")
+                connectTimeout = 15000
+                readTimeout = 15000
+            }
+            try {
+                val code = conn.responseCode
+                val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()?.readText().orEmpty()
+                if (code !in 200..299) {
+                    throw IllegalStateException("Could not list folder files ($code): $text")
+                }
+                val root = JSONObject(text)
+                val arr = root.optJSONArray("files")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val name = arr.getJSONObject(i).optString("name", "")
+                        if (name.isNotBlank()) names.add(name)
+                    }
+                }
+                pageToken = root.optString("nextPageToken", "").takeIf { it.isNotBlank() }
+            } finally {
+                conn.disconnect()
+            }
+        } while (pageToken != null)
+        names
+    }
+
     suspend fun downloadTextFile(fileId: String): String = withContext(Dispatchers.IO) {
         val token = getAccessToken()
         val url = "https://www.googleapis.com/drive/v3/files/$fileId?alt=media"

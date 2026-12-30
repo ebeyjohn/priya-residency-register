@@ -92,7 +92,17 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                 dao.insert(stamped)
                 _toast.tryEmit("Registration saved for ${entry.unitCode}")
             } else {
+                val previous = allEntries.value.firstOrNull { it.id == entry.id }
                 dao.update(stamped)
+                if (previous != null &&
+                    previous.idProofPhotoPath.isNotBlank() &&
+                    previous.idProofPhotoPath != entry.idProofPhotoPath
+                ) {
+                    `in`.vkvspriyaresidency.register.util.IdPhotoStorage.deletePhoto(
+                        app,
+                        previous.idProofPhotoPath
+                    )
+                }
                 _toast.tryEmit("Updated ${entry.guestName}'s entry")
             }
         }
@@ -115,6 +125,9 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
     fun deleteEntry(entry: RoomRegistration) {
         viewModelScope.launch {
             dao.delete(entry)
+            if (entry.idProofPhotoPath.isNotBlank()) {
+                `in`.vkvspriyaresidency.register.util.IdPhotoStorage.deletePhoto(app, entry.idProofPhotoPath)
+            }
             _toast.tryEmit("Deleted entry for ${entry.guestName}")
         }
     }
@@ -122,6 +135,7 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
     fun clearAllEntries() {
         viewModelScope.launch {
             dao.deleteAll()
+            `in`.vkvspriyaresidency.register.util.IdPhotoStorage.clearAllPhotos(app)
             _toast.tryEmit("All registration entries cleared")
         }
     }

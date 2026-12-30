@@ -25,6 +25,7 @@ class BackupSerializerTest {
                 bookingSource = "Airbnb",
                 idProofType = "Aadhaar",
                 idProofNumber = "123456789012",
+                idProofPhotoPath = "id_testphoto12345.jpg",
                 homeCity = "Kottayam",
                 purposeOfVisit = "Wonderla, Family",
                 vehicleNumber = "KL 05 ZZ 9999",
@@ -49,6 +50,7 @@ class BackupSerializerTest {
         assertEquals("Partial", r.paymentStatus)
         assertEquals(3L, r.nights)
         assertEquals("•••• 9012", r.maskedIdNumber)
+        assertEquals("id_testphoto12345.jpg", r.idProofPhotoPath)
         assertEquals("Late arrival \"around 9pm\"", r.notes)
     }
 
@@ -62,10 +64,34 @@ class BackupSerializerTest {
             guestCount = 2,
             checkInEpochDay = LocalDate.of(2026, 12, 30).toEpochDay(),
             checkOutEpochDay = LocalDate.of(2026, 12, 31).toEpochDay(),
+            idProofPhotoPath = "id_abc123.jpg",
             notes = "Said \"early checkout\""
         )
         val csv = BackupSerializer.toCsv(listOf(entry))
         assertTrue(csv.contains("\"Joseph, K.\""))
         assertTrue(csv.contains("\"Said \"\"early checkout\"\"\""))
+        assertTrue(csv.contains("ID Proof Photo"))
+        assertTrue(csv.contains("id_abc123.jpg"))
+    }
+
+    @Test
+    fun legacyV1BackupWithoutPhotoDefaultsCleanly() {
+        val legacyJson = """
+            {
+              "formatVersion": 1,
+              "registrations": [
+                {
+                  "id": 1,
+                  "unitCode": "1A1",
+                  "guestName": "Legacy Guest",
+                  "checkInEpochDay": 20817,
+                  "checkOutEpochDay": 20818
+                }
+              ]
+            }
+        """.trimIndent()
+        val restored = BackupSerializer.fromJson(legacyJson)
+        assertEquals(1, restored.size)
+        assertEquals("", restored.first().idProofPhotoPath)
     }
 }

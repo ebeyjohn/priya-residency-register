@@ -1,15 +1,22 @@
 package `in`.vkvspriyaresidency.register.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,12 +25,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AddAPhoto
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,10 +59,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -60,13 +75,19 @@ import `in`.vkvspriyaresidency.register.data.RoomRegistration
 import `in`.vkvspriyaresidency.register.data.epochMillisToLocalDate
 import `in`.vkvspriyaresidency.register.data.localDateToEpochMillis
 import `in`.vkvspriyaresidency.register.data.nightsBetween
+import `in`.vkvspriyaresidency.register.ui.components.IdPhotoThumbnail
+import `in`.vkvspriyaresidency.register.ui.components.IdProofPhotoDialog
 import `in`.vkvspriyaresidency.register.ui.theme.BrandBorder
 import `in`.vkvspriyaresidency.register.ui.theme.BrandCream
 import `in`.vkvspriyaresidency.register.ui.theme.BrandGreen
 import `in`.vkvspriyaresidency.register.ui.theme.BrandMuted
 import `in`.vkvspriyaresidency.register.ui.theme.BrandSage
+import `in`.vkvspriyaresidency.register.ui.theme.StatusErrorText
 import `in`.vkvspriyaresidency.register.ui.theme.StatusWarnText
 import `in`.vkvspriyaresidency.register.util.Formatters
+import `in`.vkvspriyaresidency.register.util.IdPhotoStorage
+import kotlinx.coroutines.launch
+import java.io.File
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,6 +98,8 @@ fun RegistrationFormScreen(
     onSave: (RoomRegistration) -> Unit,
     onCancel: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
     var unitCode by remember(existing, defaultUnit) { mutableStateOf(existing?.unitCode ?: defaultUnit) }
     var guestName by remember(existing) { mutableStateOf(existing?.guestName ?: "") }
@@ -90,6 +113,13 @@ fun RegistrationFormScreen(
     var bookingSource by remember(existing) { mutableStateOf(existing?.bookingSource ?: "WhatsApp / Direct") }
     var idProofType by remember(existing) { mutableStateOf(existing?.idProofType ?: "Aadhaar") }
     var idProofNumber by remember(existing) { mutableStateOf(existing?.idProofNumber ?: "") }
+    var idProofPhotoPath by remember(existing) { mutableStateOf(existing?.idProofPhotoPath ?: "") }
+    var isImportingPhoto by remember { mutableStateOf(false) }
+    var photoError by remember { mutableStateOf<String?>(null) }
+    var showPhotoViewer by remember { mutableStateOf(false) }
+    var pendingCaptureFile by remember { mutableStateOf<File?>(null) }
+    val sessionImportedPhotos = remember(existing) { mutableListOf<String>() }
+
     var homeCity by remember(existing) { mutableStateOf(existing?.homeCity ?: "") }
     var purposeOfVisit by remember(existing) { mutableStateOf(existing?.purposeOfVisit ?: "") }
     var vehicleNumber by remember(existing) { mutableStateOf(existing?.vehicleNumber ?: "") }
@@ -106,6 +136,65 @@ fun RegistrationFormScreen(
 
     var showCheckInPicker by remember { mutableStateOf(false) }
     var showCheckOutPicker by remember { mutableStateOf(false) }
+
+    fun importPhoto(uri: Uri) {
+        scope.launch {
+            isImportingPhoto = true
+            photoError = null
+            try {
+                val savedFileName = IdPhotoStorage.importFromUri(context, uri)
+                sessionImportedPhotos.add(savedFileName)
+                idProofPhotoPath = savedFileName
+            } catch (ex: Exception) {
+                photoError = ex.message ?: "Could not add photo"
+            } finally {
+                isImportingPhoto = false
+            }
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val file = pendingCaptureFile
+        pendingCaptureFile = null
+        if (success && file != null && file.exists()) {
+            val uri = Uri.fromFile(file)
+            scope.launch {
+                isImportingPhoto = true
+                photoError = null
+                try {
+                    val savedFileName = IdPhotoStorage.importFromUri(context, uri)
+                    sessionImportedPhotos.add(savedFileName)
+                    idProofPhotoPath = savedFileName
+                } catch (ex: Exception) {
+                    photoError = ex.message ?: "Could not save captured photo"
+                } finally {
+                    file.delete()
+                    isImportingPhoto = false
+                }
+            }
+        } else {
+            file?.delete()
+        }
+    }
+
+    val galleryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            importPhoto(uri)
+        }
+    }
+
+    fun cleanupUnsavedPhotos(keepFileName: String? = null) {
+        sessionImportedPhotos.forEach { fileName ->
+            if (fileName != keepFileName) {
+                IdPhotoStorage.deletePhoto(context, fileName)
+            }
+        }
+        sessionImportedPhotos.clear()
+    }
 
     val totalAmount = totalAmountText.toDoubleOrNull() ?: 0.0
     val advancePaid = advancePaidText.toDoubleOrNull() ?: 0.0
@@ -124,7 +213,10 @@ fun RegistrationFormScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onCancel) {
+                    IconButton(onClick = {
+                        cleanupUnsavedPhotos()
+                        onCancel()
+                    }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 }
@@ -298,6 +390,151 @@ fun RegistrationFormScreen(
                 colors = fieldColors()
             )
 
+            // ID Proof Photo Card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = BorderStroke(1.dp, BrandBorder)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "ID Proof Photo (optional)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = BrandGreen
+                    )
+                    Text(
+                        text = "Stored privately in the app and backed up with your registration entries.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BrandMuted
+                    )
+
+                    if (isImportingPhoto) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = BrandGreen
+                            )
+                            Text("Saving photo…", style = MaterialTheme.typography.bodySmall, color = BrandMuted)
+                        }
+                    } else if (idProofPhotoPath.isNotBlank()) {
+                        IdPhotoThumbnail(
+                            fileName = idProofPhotoPath,
+                            contentDescription = "$idProofType photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp)
+                                .clickable { showPhotoViewer = true }
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showPhotoViewer = true },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Outlined.Visibility, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("View", style = MaterialTheme.typography.labelMedium)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    idProofPhotoPath = ""
+                                    photoError = null
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = StatusErrorText,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Remove", style = MaterialTheme.typography.labelMedium, color = StatusErrorText)
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                try {
+                                    photoError = null
+                                    val tempFile = IdPhotoStorage.createTempCaptureFile(context)
+                                    val uri = IdPhotoStorage.getCaptureUri(context, tempFile)
+                                    pendingCaptureFile = tempFile
+                                    takePictureLauncher.launch(uri)
+                                } catch (ex: Exception) {
+                                    pendingCaptureFile?.delete()
+                                    pendingCaptureFile = null
+                                    photoError = "Camera unavailable: ${ex.message}"
+                                }
+                            },
+                            enabled = !isImportingPhoto,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                        ) {
+                            Icon(Icons.Outlined.AddAPhoto, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (idProofPhotoPath.isBlank()) "Take Photo" else "Retake",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                try {
+                                    photoError = null
+                                    galleryPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                } catch (ex: Exception) {
+                                    photoError = "Gallery unavailable: ${ex.message}"
+                                }
+                            },
+                            enabled = !isImportingPhoto,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                        ) {
+                            Icon(Icons.Outlined.PhotoLibrary, contentDescription = null, modifier = Modifier.size(17.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (idProofPhotoPath.isBlank()) "Gallery" else "Replace",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
+                    photoError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusErrorText
+                        )
+                    }
+                }
+            }
+
             // City, Purpose & Vehicle
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -399,6 +636,7 @@ fun RegistrationFormScreen(
                         return@Button
                     }
                     val safeCheckOut = if (checkOutDay <= checkInDay) checkInDay + 1 else checkOutDay
+                    cleanupUnsavedPhotos(keepFileName = idProofPhotoPath)
                     onSave(
                         RoomRegistration(
                             id = existing?.id ?: 0L,
@@ -412,6 +650,7 @@ fun RegistrationFormScreen(
                             bookingSource = bookingSource,
                             idProofType = idProofType,
                             idProofNumber = idProofNumber.trim(),
+                            idProofPhotoPath = idProofPhotoPath,
                             homeCity = homeCity.trim(),
                             purposeOfVisit = purposeOfVisit.trim(),
                             vehicleNumber = vehicleNumber.trim(),
@@ -425,6 +664,7 @@ fun RegistrationFormScreen(
                         )
                     )
                 },
+                enabled = !isImportingPhoto,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
@@ -435,6 +675,20 @@ fun RegistrationFormScreen(
             }
             Spacer(modifier = Modifier.height(24.dp))
         }
+    }
+
+    if (showPhotoViewer && idProofPhotoPath.isNotBlank()) {
+        val subtitle = buildList {
+            add(unitCode)
+            if (idProofType.isNotBlank()) add(idProofType)
+            if (idProofNumber.isNotBlank()) add(idProofNumber.trim())
+        }.joinToString(" · ")
+        IdProofPhotoDialog(
+            fileName = idProofPhotoPath,
+            title = if (guestName.isNotBlank()) "${guestName.trim()} — ID Proof" else "ID Proof Photo",
+            subtitle = subtitle,
+            onDismiss = { showPhotoViewer = false }
+        )
     }
 
     if (showCheckInPicker) {

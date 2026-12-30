@@ -21,6 +21,7 @@ data class RoomRegistration(
     val bookingSource: String = "WhatsApp / Direct",
     val idProofType: String = "Aadhaar",
     val idProofNumber: String = "",
+    val idProofPhotoPath: String = "",
     val homeCity: String = "",
     val purposeOfVisit: String = "",
     val vehicleNumber: String = "",
