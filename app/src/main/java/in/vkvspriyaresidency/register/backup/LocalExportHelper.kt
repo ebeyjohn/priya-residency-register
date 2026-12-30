@@ -11,6 +11,24 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 
 object LocalExportHelper {
+    suspend fun exportAndShareFullBackupZip(
+        context: Context,
+        db: AppDatabase
+    ): BackupArchiveSummary = withContext(Dispatchers.IO) {
+        val cacheDir = File(context.cacheDir, "backups").apply { mkdirs() }
+        val file = File(cacheDir, "vkv_backup_${Formatters.fileTimestamp()}.zip")
+        val summary = BackupArchiveManager.createFullBackupZip(context, db, file)
+        withContext(Dispatchers.Main) {
+            shareFile(
+                context = context,
+                file = file,
+                mimeType = "application/zip",
+                title = "Save / Share Full Backup (Entries + ID Photos)"
+            )
+        }
+        summary
+    }
+
     suspend fun exportAndShareCsv(context: Context, db: AppDatabase) = withContext(Dispatchers.IO) {
         val entries = db.registrationDao().getAllOnce()
         val csv = BackupSerializer.toCsv(entries)

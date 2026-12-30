@@ -9,8 +9,8 @@ data class BackupStatusState(
     val lastBackupMillis: Long = 0L,
     val lastBackupSummary: String = "No backup completed yet",
     val lastBackupSuccess: Boolean = false,
-    val connectedEmail: String? = null,
-    val driveFolderId: String? = null,
+    val backupFolderUri: String? = null,
+    val backupFolderLabel: String? = null,
     val lastBackupFileName: String? = null
 )
 
@@ -25,8 +25,8 @@ class BackupPrefs(context: Context) {
         lastBackupSummary = prefs.getString(KEY_LAST_SUMMARY, "No backup completed yet")
             ?: "No backup completed yet",
         lastBackupSuccess = prefs.getBoolean(KEY_LAST_SUCCESS, false),
-        connectedEmail = prefs.getString(KEY_CONNECTED_EMAIL, null),
-        driveFolderId = prefs.getString(KEY_DRIVE_FOLDER_ID, null),
+        backupFolderUri = prefs.getString(KEY_BACKUP_FOLDER_URI, null),
+        backupFolderLabel = prefs.getString(KEY_BACKUP_FOLDER_LABEL, null),
         lastBackupFileName = prefs.getString(KEY_LAST_FILE_NAME, null)
     )
 
@@ -38,12 +38,11 @@ class BackupPrefs(context: Context) {
         prefs.edit().putBoolean(KEY_WIFI_ONLY, wifiOnly).apply()
     }
 
-    fun setConnectedEmail(email: String?) {
-        prefs.edit().putString(KEY_CONNECTED_EMAIL, email).apply()
-    }
-
-    fun setDriveFolderId(folderId: String?) {
-        prefs.edit().putString(KEY_DRIVE_FOLDER_ID, folderId).apply()
+    fun setBackupFolder(uriString: String?, label: String?) {
+        prefs.edit()
+            .putString(KEY_BACKUP_FOLDER_URI, uriString)
+            .putString(KEY_BACKUP_FOLDER_LABEL, label)
+            .apply()
     }
 
     fun recordBackupResult(success: Boolean, summary: String, fileName: String? = null) {
@@ -66,8 +65,8 @@ class BackupPrefs(context: Context) {
         private const val KEY_LAST_BACKUP_MILLIS = "last_backup_millis"
         private const val KEY_LAST_SUMMARY = "last_summary"
         private const val KEY_LAST_SUCCESS = "last_success"
-        private const val KEY_CONNECTED_EMAIL = "connected_email"
-        private const val KEY_DRIVE_FOLDER_ID = "drive_folder_id"
+        private const val KEY_BACKUP_FOLDER_URI = "backup_folder_uri"
+        private const val KEY_BACKUP_FOLDER_LABEL = "backup_folder_label"
         private const val KEY_LAST_FILE_NAME = "last_file_name"
     }
 }

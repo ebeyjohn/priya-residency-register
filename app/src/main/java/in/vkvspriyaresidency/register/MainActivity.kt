@@ -9,10 +9,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Apartment
 import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -48,7 +48,7 @@ import `in`.vkvspriyaresidency.register.ui.theme.PriyaRegisterTheme
 import kotlinx.coroutines.launch
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
-    REGISTER("Register", Icons.Outlined.ReceiptLong),
+    REGISTER("Register", Icons.AutoMirrored.Outlined.ReceiptLong),
     ROOMS("Rooms", Icons.Outlined.Apartment),
     BACKUP("Backup", Icons.Outlined.CloudUpload)
 }
@@ -86,8 +86,8 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
     val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
     val statusFilter by vm.statusFilter.collectAsStateWithLifecycle()
     val backupState by vm.backupState.collectAsStateWithLifecycle()
-    val driveFiles by vm.driveFiles.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
+    val photoCount = remember(allEntries) { allEntries.count { it.idProofPhotoPath.isNotBlank() } }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -204,17 +204,16 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
 
             AppTab.BACKUP -> BackupScreen(
                 entryCount = allEntries.size,
+                photoCount = photoCount,
                 backupState = backupState,
-                driveFiles = driveFiles,
                 isBusy = isBusy,
                 onToggleWeekly = vm::setWeeklyBackupEnabled,
                 onToggleWifiOnly = vm::setWifiOnly,
-                onGoogleSignInSuccess = vm::onGoogleSignInSuccess,
-                onDisconnectDrive = vm::disconnectGoogleDrive,
+                onBackupFolderPicked = vm::onBackupFolderPicked,
+                onClearBackupFolder = vm::clearBackupFolder,
                 onBackupNow = vm::runBackupNow,
-                onLoadDriveBackups = vm::loadDriveBackups,
-                onRestoreDriveFile = vm::restoreFromDrive,
-                onRestoreLocalUri = vm::restoreFromLocalUri,
+                onShareFullBackup = vm::shareFullBackupZip,
+                onRestoreBackupUri = vm::restoreFromBackupUri,
                 onExportCsv = vm::exportCsv,
                 onExportJson = vm::exportJson,
                 onExportDb = vm::exportSqliteDb,

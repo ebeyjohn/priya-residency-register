@@ -12,8 +12,8 @@ android {
         applicationId = "in.vkvspriyaresidency.register"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -83,8 +83,7 @@ dependencies {
     // Weekly Background Backup (WorkManager)
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 
-    // Google Sign-In for Google Drive OAuth (drive.file least-privilege scope)
-    implementation("com.google.android.gms:play-services-auth:21.2.0")
+    // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     // Unit testing

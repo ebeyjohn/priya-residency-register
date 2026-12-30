@@ -38,9 +38,7 @@ object AppConstants {
         "Cancelled"
     )
 
-    const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
-    const val DRIVE_BACKUP_FOLDER_NAME = "VKV Priya Residency Backups"
-    const val WEEKLY_BACKUP_WORK_NAME = "vkv_weekly_drive_backup"
+    const val WEEKLY_BACKUP_WORK_NAME = "vkv_weekly_zip_backup"
     const val BACKUP_CHANNEL_ID = "weekly_backup_channel"
     const val DB_NAME = "priya_residency_register.db"
 }

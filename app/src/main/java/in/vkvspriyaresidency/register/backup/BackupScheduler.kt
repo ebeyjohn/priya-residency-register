@@ -19,7 +19,7 @@ object BackupScheduler {
         }
 
         val constraints = Constraints.Builder()
-            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.NOT_REQUIRED)
             .setRequiresBatteryNotLow(true)
             .build()
 

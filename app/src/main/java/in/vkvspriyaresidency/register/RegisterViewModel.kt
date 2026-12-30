@@ -4,17 +4,14 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import `in`.vkvspriyaresidency.register.backup.BackupArchiveManager
 import `in`.vkvspriyaresidency.register.backup.BackupScheduler
-import `in`.vkvspriyaresidency.register.backup.BackupSerializer
-import `in`.vkvspriyaresidency.register.backup.DriveBackupFile
-import `in`.vkvspriyaresidency.register.backup.GoogleDriveRestClient
 import `in`.vkvspriyaresidency.register.backup.LocalExportHelper
-import `in`.vkvspriyaresidency.register.data.AppConstants
 import `in`.vkvspriyaresidency.register.data.BackupStatusState
 import `in`.vkvspriyaresidency.register.data.RoomRegistration
+import `in`.vkvspriyaresidency.register.util.IdPhotoStorage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,14 +22,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 
 class RegisterViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as PriyaRegisterApp
     private val dao = app.database.registrationDao()
     private val prefs = app.backupPrefs
-    private val driveClient = GoogleDriveRestClient(application, prefs)
 
     val allEntries: StateFlow<List<RoomRegistration>> = dao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -45,9 +40,6 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
 
     private val _backupState = MutableStateFlow(prefs.load())
     val backupState: StateFlow<BackupStatusState> = _backupState.asStateFlow()
-
-    private val _driveFiles = MutableStateFlow<List<DriveBackupFile>>(emptyList())
-    val driveFiles: StateFlow<List<DriveBackupFile>> = _driveFiles.asStateFlow()
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -98,10 +90,7 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                     previous.idProofPhotoPath.isNotBlank() &&
                     previous.idProofPhotoPath != entry.idProofPhotoPath
                 ) {
-                    `in`.vkvspriyaresidency.register.util.IdPhotoStorage.deletePhoto(
-                        app,
-                        previous.idProofPhotoPath
-                    )
+                    IdPhotoStorage.deletePhoto(app, previous.idProofPhotoPath)
                 }
                 _toast.tryEmit("Updated ${entry.guestName}'s entry")
             }
@@ -126,7 +115,7 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             dao.delete(entry)
             if (entry.idProofPhotoPath.isNotBlank()) {
-                `in`.vkvspriyaresidency.register.util.IdPhotoStorage.deletePhoto(app, entry.idProofPhotoPath)
+                IdPhotoStorage.deletePhoto(app, entry.idProofPhotoPath)
             }
             _toast.tryEmit("Deleted entry for ${entry.guestName}")
         }
@@ -135,8 +124,8 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
     fun clearAllEntries() {
         viewModelScope.launch {
             dao.deleteAll()
-            `in`.vkvspriyaresidency.register.util.IdPhotoStorage.clearAllPhotos(app)
-            _toast.tryEmit("All registration entries cleared")
+            IdPhotoStorage.clearAllPhotos(app)
+            _toast.tryEmit("All registration entries and ID photos cleared")
         }
     }
 
@@ -227,7 +216,7 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
     }
 
     // -----------------------------------------------------------
-    // Backup & Google Drive Controls
+    // Simple Complete Backup (.zip with entries + all ID photos)
     // -----------------------------------------------------------
     fun setWeeklyBackupEnabled(enabled: Boolean) {
         prefs.setWeeklyEnabled(enabled)
@@ -242,78 +231,70 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
         val updated = prefs.load()
         _backupState.value = updated
         BackupScheduler.scheduleWeekly(app, updated.weeklyEnabled, wifiOnly)
-        _toast.tryEmit(if (wifiOnly) "Backups restricted to Wi-Fi" else "Backups allowed on Wi-Fi or mobile data")
+        _toast.tryEmit(if (wifiOnly) "Scheduled backups set to Wi-Fi only" else "Scheduled backups allowed anytime")
     }
 
-    fun onGoogleSignInSuccess(email: String) {
-        prefs.setConnectedEmail(email)
+    fun onBackupFolderPicked(uri: Uri) {
+        val label = BackupArchiveManager.getFriendlyFolderLabel(uri)
+        prefs.setBackupFolder(uri.toString(), label)
         _backupState.value = prefs.load()
-        _toast.tryEmit("Connected Google Drive: $email")
-        loadDriveBackups()
+        _toast.tryEmit("Backup folder set to \"$label\" — backing up weekly!")
+        runBackupNow()
     }
 
-    fun disconnectGoogleDrive() {
-        val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN).build()
-        GoogleSignIn.getClient(app, gso).signOut()
-        prefs.setConnectedEmail(null)
-        prefs.setDriveFolderId(null)
-        _driveFiles.value = emptyList()
+    fun clearBackupFolder() {
+        prefs.setBackupFolder(null, null)
         _backupState.value = prefs.load()
-        _toast.tryEmit("Disconnected Google Drive")
+        _toast.tryEmit("Removed automatic backup folder")
     }
 
     fun runBackupNow() {
         BackupScheduler.runNow(app)
-        _toast.tryEmit("Backup started — check status in a few seconds")
+        _toast.tryEmit("Creating full backup (.zip with ID photos)…")
         viewModelScope.launch {
-            kotlinx.coroutines.delay(3500)
+            delay(2500)
             refreshBackupState()
         }
     }
 
-    fun loadDriveBackups() {
+    fun shareFullBackupZip() {
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                _driveFiles.value = driveClient.listJsonBackups()
+                val summary = LocalExportHelper.exportAndShareFullBackupZip(app, app.database)
+                val photoText = if (summary.photoCount == 1) "1 ID photo" else "${summary.photoCount} ID photos"
+                prefs.recordBackupResult(
+                    success = true,
+                    summary = "Shared full backup (${summary.entryCount} entries + $photoText)",
+                    fileName = summary.file.name
+                )
+                refreshBackupState()
             } catch (ex: Exception) {
-                _toast.tryEmit(ex.message ?: "Could not load Google Drive backups")
+                _toast.tryEmit("Backup share failed: ${ex.message}")
             } finally {
                 _isBusy.value = false
             }
         }
     }
 
-    fun restoreFromDrive(file: DriveBackupFile) {
+    fun restoreFromBackupUri(uri: Uri) {
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                val json = driveClient.downloadTextFile(file.id)
-                val restored = BackupSerializer.fromJson(json)
-                dao.replaceAll(restored)
-                _toast.tryEmit("Restored ${restored.size} entries from ${file.name}")
+                val result = withContext(Dispatchers.IO) {
+                    app.contentResolver.openInputStream(uri)?.use { stream ->
+                        BackupArchiveManager.restoreFromStream(app, stream)
+                    } ?: throw IllegalStateException("Unable to read selected backup file")
+                }
+                dao.replaceAll(result.entries)
+                val msg = if (result.wasZipArchive) {
+                    "Restored ${result.entries.size} entries and ${result.restoredPhotoCount} ID photo${if (result.restoredPhotoCount == 1) "" else "s"}"
+                } else {
+                    "Restored ${result.entries.size} entries from legacy JSON backup"
+                }
+                _toast.tryEmit(msg)
             } catch (ex: Exception) {
                 _toast.tryEmit("Restore failed: ${ex.message}")
-            } finally {
-                _isBusy.value = false
-            }
-        }
-    }
-
-    fun restoreFromLocalUri(uri: Uri) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            try {
-                val json = withContext(Dispatchers.IO) {
-                    app.contentResolver.openInputStream(uri)?.use { stream ->
-                        stream.readBytes().toString(StandardCharsets.UTF_8)
-                    } ?: throw IllegalStateException("Unable to read selected file")
-                }
-                val restored = BackupSerializer.fromJson(json)
-                dao.replaceAll(restored)
-                _toast.tryEmit("Restored ${restored.size} entries from file")
-            } catch (ex: Exception) {
-                _toast.tryEmit("Invalid backup file: ${ex.message}")
             } finally {
                 _isBusy.value = false
             }

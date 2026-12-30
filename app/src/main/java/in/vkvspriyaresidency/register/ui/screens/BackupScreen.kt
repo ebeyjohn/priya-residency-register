@@ -1,6 +1,7 @@
 package `in`.vkvspriyaresidency.register.ui.screens
 
-import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -20,9 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Restore
-import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -48,16 +49,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
-import com.google.android.gms.common.api.ApiException
-import com.google.android.gms.common.api.Scope
-import `in`.vkvspriyaresidency.register.backup.DriveBackupFile
-import `in`.vkvspriyaresidency.register.data.AppConstants
 import `in`.vkvspriyaresidency.register.data.BackupStatusState
 import `in`.vkvspriyaresidency.register.ui.theme.BrandBorder
 import `in`.vkvspriyaresidency.register.ui.theme.BrandCream
-import `in`.vkvspriyaresidency.register.ui.theme.BrandGoldSoft
 import `in`.vkvspriyaresidency.register.ui.theme.BrandGreen
 import `in`.vkvspriyaresidency.register.ui.theme.BrandMuted
 import `in`.vkvspriyaresidency.register.ui.theme.BrandSage
@@ -68,17 +62,16 @@ import `in`.vkvspriyaresidency.register.util.Formatters
 @Composable
 fun BackupScreen(
     entryCount: Int,
+    photoCount: Int,
     backupState: BackupStatusState,
-    driveFiles: List<DriveBackupFile>,
     isBusy: Boolean,
     onToggleWeekly: (Boolean) -> Unit,
     onToggleWifiOnly: (Boolean) -> Unit,
-    onGoogleSignInSuccess: (String) -> Unit,
-    onDisconnectDrive: () -> Unit,
+    onBackupFolderPicked: (Uri) -> Unit,
+    onClearBackupFolder: () -> Unit,
     onBackupNow: () -> Unit,
-    onLoadDriveBackups: () -> Unit,
-    onRestoreDriveFile: (DriveBackupFile) -> Unit,
-    onRestoreLocalUri: (android.net.Uri) -> Unit,
+    onShareFullBackup: () -> Unit,
+    onRestoreBackupUri: (Uri) -> Unit,
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit,
     onExportDb: () -> Unit,
@@ -88,34 +81,26 @@ fun BackupScreen(
     contentPadding: PaddingValues
 ) {
     val context = LocalContext.current
-    var pendingDriveRestore by remember { mutableStateOf<DriveBackupFile?>(null) }
     var showClearDialog by remember { mutableStateOf(false) }
 
-    val signInLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
+    val pickFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
             try {
-                val account = GoogleSignIn.getSignedInAccountFromIntent(result.data)
-                    .getResult(ApiException::class.java)
-                val email = account.email
-                if (!email.isNullOrBlank()) {
-                    onGoogleSignInSuccess(email)
-                } else {
-                    onShowMessage("Signed in, but no email address returned.")
-                }
-            } catch (ex: ApiException) {
-                onShowMessage(
-                    "Google Sign-In failed (code ${ex.statusCode}). Make sure Google Drive API & OAuth client ID are enabled (see GOOGLE_DRIVE_SETUP.md)."
-                )
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(uri, flags)
+                onBackupFolderPicked(uri)
+            } catch (ex: Exception) {
+                onShowMessage("Could not save folder permission: ${ex.message}")
             }
         }
     }
 
-    val openJsonLauncher = rememberLauncherForActivityResult(
+    val openBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) onRestoreLocalUri(uri)
+        if (uri != null) onRestoreBackupUri(uri)
     }
 
     LazyColumn(
@@ -131,12 +116,12 @@ fun BackupScreen(
         item {
             Column {
                 Text(
-                    text = "LOCAL SQLITE + GOOGLE DRIVE",
+                    text = "ENTRIES + ALL ID PROOF PHOTOS",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.secondary
                 )
                 Text(
-                    text = "Weekly Backup",
+                    text = "Simple Backup",
                     style = MaterialTheme.typography.headlineSmall
                 )
             }
@@ -160,7 +145,7 @@ fun BackupScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Database has $entryCount registration${if (entryCount == 1) "" else "s"}",
+                            text = "$entryCount entr${if (entryCount == 1) "y" else "ies"} · $photoCount ID photo${if (photoCount == 1) "" else "s"}",
                             style = MaterialTheme.typography.titleMedium,
                             color = BrandGreen
                         )
@@ -174,11 +159,23 @@ fun BackupScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (backupState.lastBackupMillis > 0 && !backupState.lastBackupSuccess) StatusWarnText else BrandMuted
                     )
+                    if (isBusy) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = BrandGreen
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Working…", style = MaterialTheme.typography.bodySmall, color = BrandGreen)
+                        }
+                    }
                 }
             }
         }
 
-        // Weekly Schedule Card
+        // One-Tap Complete Backup & Cloud Folder
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -187,24 +184,92 @@ fun BackupScreen(
                 border = BorderStroke(1.dp, BrandBorder)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Automatic Weekly Schedule", style = MaterialTheme.typography.titleMedium)
+                    Text("Complete Backup (.zip)", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Creates one small .zip file with all guest entries, Excel CSV, database, and every attached ID proof photo. No account setup needed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BrandMuted
+                    )
 
-                    Row(
+                    Button(
+                        onClick = onShareFullBackup,
+                        enabled = !isBusy,
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandGreen, contentColor = BrandCream)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Back up every 7 days", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "Runs automatically via Android WorkManager",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        Switch(
-                            checked = backupState.weeklyEnabled,
-                            onCheckedChange = onToggleWeekly
+                        Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Share Backup to Any Cloud / App")
+                    }
+                    Text(
+                        text = "Send directly to Telegram Saved Messages, WhatsApp, OneDrive, Dropbox, Nextcloud, Email, or Google Drive.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BrandMuted
+                    )
+
+                    HorizontalDivider(color = Color(0xFFEDE8DC))
+
+                    Text("Auto Weekly Backup Folder", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    if (backupState.backupFolderUri.isNullOrBlank()) {
+                        Text(
+                            text = "Pick any synced folder once (OneDrive, Dropbox, Nextcloud, SD card, or phone storage). The app will automatically save a fresh .zip backup there every 7 days.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BrandMuted
                         )
+                        OutlinedButton(
+                            onClick = {
+                                try {
+                                    pickFolderLauncher.launch(null)
+                                } catch (ex: Exception) {
+                                    onShowMessage("Folder picker unavailable: ${ex.message}")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Choose Backup Folder")
+                        }
+                    } else {
+                        Text(
+                            text = "Saving to: ${backupState.backupFolderLabel ?: "Selected Folder"}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = BrandGreen,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onBackupNow,
+                                enabled = !isBusy,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = BrandGreen, contentColor = BrandCream)
+                            ) {
+                                Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Back Up Now")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    try {
+                                        pickFolderLauncher.launch(null)
+                                    } catch (ex: Exception) {
+                                        onShowMessage("Folder picker unavailable: ${ex.message}")
+                                    }
+                                },
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text("Change")
+                            }
+                        }
+                        TextButton(
+                            onClick = onClearBackupFolder,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                        ) {
+                            Text("Remove folder", color = BrandMuted, style = MaterialTheme.typography.bodySmall)
+                        }
                     }
 
                     HorizontalDivider(color = Color(0xFFEDE8DC))
@@ -215,10 +280,30 @@ fun BackupScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Upload on Wi-Fi only", style = MaterialTheme.typography.bodyMedium)
+                            Text("Auto backup every 7 days", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                "Saves mobile data on large backups",
-                                style = MaterialTheme.typography.bodySmall
+                                "Runs automatically in the background",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = BrandMuted
+                            )
+                        }
+                        Switch(
+                            checked = backupState.weeklyEnabled,
+                            onCheckedChange = onToggleWeekly
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Wi-Fi only", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Wait for Wi-Fi before scheduled backup",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = BrandMuted
                             )
                         }
                         Switch(
@@ -227,124 +312,23 @@ fun BackupScreen(
                         )
                     }
 
-                    Button(
-                        onClick = onBackupNow,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandGreen, contentColor = BrandCream)
-                    ) {
-                        Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Back Up Now")
-                    }
-                }
-            }
-        }
-
-        // Google Drive Direct Connection Card
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = BorderStroke(1.dp, BrandBorder)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Google Drive Sync", style = MaterialTheme.typography.titleMedium)
-                    if (backupState.connectedEmail.isNullOrBlank()) {
-                        Text(
-                            text = "Connect your Google account to automatically upload weekly JSON, CSV, and SQLite (.db) backups into a \"${AppConstants.DRIVE_BACKUP_FOLDER_NAME}\" folder in your Google Drive.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Button(
-                            onClick = {
-                                val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                                    .requestEmail()
-                                    .requestScopes(Scope(AppConstants.DRIVE_SCOPE))
-                                    .build()
-                                val client = GoogleSignIn.getClient(context, gso)
-                                signInLauncher.launch(client.signInIntent)
-                            },
+                    if (backupState.backupFolderUri.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = onBackupNow,
+                            enabled = !isBusy,
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandGreen, contentColor = BrandCream)
+                            shape = RoundedCornerShape(999.dp)
                         ) {
-                            Text("Connect Google Account")
-                        }
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = BrandGoldSoft),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text(
-                                text = "One-time setup note: To allow direct Drive uploads, enable Google Drive API and add an Android OAuth Client ID (package: in.vkvspriyaresidency.register) in Google Cloud Console. See GOOGLE_DRIVE_SETUP.md.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF5D3A10),
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    } else {
-                        Text(
-                            text = "Connected as ${backupState.connectedEmail}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = BrandGreen,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Folder: ${AppConstants.DRIVE_BACKUP_FOLDER_NAME} (uses minimal drive.file access)",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = onLoadDriveBackups,
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text("Refresh Backups")
-                            }
-                            OutlinedButton(
-                                onClick = onDisconnectDrive,
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text("Disconnect")
-                            }
-                        }
-
-                        if (isBusy) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Syncing with Google Drive…", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-
-                        if (driveFiles.isNotEmpty()) {
-                            HorizontalDivider(color = Color(0xFFEDE8DC))
-                            Text("Recent Drive Backups", style = MaterialTheme.typography.labelMedium, color = BrandMuted)
-                            driveFiles.take(5).forEach { file ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(file.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            "${file.createdTime.take(10)} · ${(file.sizeBytes / 1024).coerceAtLeast(1)} KB",
-                                            style = MaterialTheme.typography.bodySmall
-                                        )
-                                    }
-                                    TextButton(onClick = { pendingDriveRestore = file }) {
-                                        Text("Restore")
-                                    }
-                                }
-                            }
+                            Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Save Local Snapshot Now")
                         }
                     }
                 }
             }
         }
 
-        // Instant Local Export & Restore (works immediately with zero OAuth setup!)
+        // Restore & Spreadsheet Exports
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -353,46 +337,42 @@ fun BackupScreen(
                 border = BorderStroke(1.dp, BrandBorder)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Manual Export & Restore", style = MaterialTheme.typography.titleMedium)
+                    Text("Restore & Export", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "Works instantly with no setup — share directly to Google Drive, WhatsApp, or email. Android Auto Backup to Google Drive is also enabled automatically.",
-                        style = MaterialTheme.typography.bodySmall
+                        text = "Pick a saved .zip backup to restore both all room entries and every ID proof photo. Legacy .json backups also work.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BrandMuted
                     )
                     OutlinedButton(
-                        onClick = onExportCsv,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Icon(Icons.Outlined.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Export CSV (Google Sheets / Excel)")
-                    }
-                    OutlinedButton(
-                        onClick = onExportJson,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Export JSON Backup")
-                    }
-                    OutlinedButton(
-                        onClick = onExportDb,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Export SQLite Database (.db)")
-                    }
-                    OutlinedButton(
-                        onClick = { openJsonLauncher.launch(arrayOf("application/json", "*/*")) },
+                        onClick = { openBackupLauncher.launch(arrayOf("application/zip", "application/json", "*/*")) },
+                        enabled = !isBusy,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Restore from Local JSON File")
+                        Text("Restore from Backup (.zip / .json)")
+                    }
+                    OutlinedButton(
+                        onClick = onExportCsv,
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Icon(Icons.Outlined.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Export CSV (Excel / Sheets)")
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(onClick = onExportJson, modifier = Modifier.weight(1f)) {
+                            Text("Export JSON")
+                        }
+                        TextButton(onClick = onExportDb, modifier = Modifier.weight(1f)) {
+                            Text("Export .db")
+                        }
                     }
                 }
             }
@@ -429,30 +409,11 @@ fun BackupScreen(
         }
     }
 
-    pendingDriveRestore?.let { file ->
-        AlertDialog(
-            onDismissRequest = { pendingDriveRestore = null },
-            title = { Text("Restore from Google Drive?") },
-            text = { Text("This will replace the current local entries with the backup in \"${file.name}\".") },
-            confirmButton = {
-                TextButton(onClick = {
-                    onRestoreDriveFile(file)
-                    pendingDriveRestore = null
-                }) {
-                    Text("Restore", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDriveRestore = null }) { Text("Cancel") }
-            }
-        )
-    }
-
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("Clear all registrations?") },
-            text = { Text("This deletes all $entryCount local entries on this device. Export a backup first if needed.") },
+            text = { Text("This deletes all $entryCount local entries and $photoCount ID photos on this device. Share a backup first if needed.") },
             confirmButton = {
                 TextButton(onClick = {
                     onClearAll()
