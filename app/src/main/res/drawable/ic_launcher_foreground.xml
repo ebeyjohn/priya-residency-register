@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Cream pediment roof -->
+    <path
+        android:pathData="M29,48 L54,30 L79,48 Z"
+        android:strokeColor="#FBF8F1"
+        android:strokeWidth="3.2"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <!-- Top lintel -->
+    <path
+        android:pathData="M31,52 L77,52"
+        android:strokeColor="#FBF8F1"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round" />
+    <!-- Five classical pillars -->
+    <path
+        android:pathData="M37,52 L37,65 M45.5,52 L45.5,65 M54,52 L54,65 M62.5,52 L62.5,65 M71,52 L71,65"
+        android:strokeColor="#FBF8F1"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round" />
+    <!-- Honey gold swirling flourish -->
+    <path
+        android:pathData="M28,74 C38,74 42,68 48,72 C51,74 53,70 54,68 C55,70 57,74 60,72 C66,68 70,74 80,74"
+        android:strokeColor="#DFBA82"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+</vector>

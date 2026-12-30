@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VKV Register</string>
+    <string name="brand_full">VKV\'s Priya Residency</string>
+    <string name="backup_channel_name">Weekly Backup</string>
+    <string name="backup_channel_desc">Notifications when room registrations are backed up to Google Drive</string>
+</resources>
