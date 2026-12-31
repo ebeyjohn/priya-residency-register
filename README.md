@@ -8,14 +8,14 @@ Website: [vkvspriyaresidency.in](https://vkvspriyaresidency.in/)
 
 Download the ready-to-install Android APK directly from this repository:
 
-- **[Download VKV-Register-v1.2.0-debug.apk](https://github.com/ebeyjohn/priya-residency-register/raw/main/releases/VKV-Register-v1.2.0-debug.apk)** (Android 8.0 / API 26+)
-- Browse file: [releases/VKV-Register-v1.2.0-debug.apk](./releases/VKV-Register-v1.2.0-debug.apk)
+- **[Download VKV-Register-v1.3.0-debug.apk](https://github.com/ebeyjohn/priya-residency-register/raw/main/releases/VKV-Register-v1.3.0-debug.apk)** (Android 8.0 / API 26+)
+- Browse file: [releases/VKV-Register-v1.3.0-debug.apk](./releases/VKV-Register-v1.3.0-debug.apk)
 
 **How to install / upgrade on your phone:**
 1. Open the download link above on your Android phone.
 2. Tap the downloaded `.apk` file.
 3. If prompted, enable **Install unknown apps** for your browser/file manager.
-4. Tap **Install** (or **Update** — upgrading from v1.0.0 / v1.1.0 keeps all existing room entries and ID photos).
+4. Tap **Install** (or **Update** — upgrading from v1.0.0–v1.2.0 keeps all existing room entries and ID photos).
 
 > **Note:** Because this APK is debug-signed, if you later install a release-signed APK, share a `.zip` backup first or uninstall the debug build before installing the new one.
 
@@ -23,7 +23,10 @@ Download the ready-to-install Android APK directly from this repository:
 - **Local Room SQLite Database** — works 100% offline with instant search & filtering by guest name, phone, room, ID proof, city, vehicle, or booking source.
 - **4-Apartment Live Dashboard** — see occupied vs. available status across `1A1`, `1A2`, `2A1`, and `2A2`, plus monthly bookings, guests, amount collected, pending balance, and booking-source breakdown.
 - **Quick Guest Registration Form** — unit selector, 1–5 guest stepper, native Material 3 date pickers, stay type (`Daily`, `Weekly`, `Monthly`), booking source (`WhatsApp / Direct`, `Airbnb`, `MakeMyTrip`, `Goibibo`, `Agoda`, `Walk-in`), ID proof (masked on list cards for privacy), **ID proof photo** (camera or gallery, stored privately, EXIF-rotated & compressed), vehicle number, total/advance/balance in `₹`, payment mode, and notes.
-- **One-Tap Guest Actions** — View **ID Photo** (pinch-to-zoom fullscreen viewer), Check Out, Mark Paid, Call, and WhatsApp message right from each card.
+- **Printable PDF Exports** —
+  - **Full Register PDF** (from the **Register** header or **Backup** tab): branded A4 report with summary KPIs, paginated table (repeats headers on every page), totals strip, and a **2×2 Guest ID Proof Photo Appendix**.
+  - **Single-Guest Registration Slip PDF** (tap **`PDF Slip`** on any guest card): 1-page printable A4 check-in slip with full details, payment summary, embedded **ID proof photo**, and Guest/Host signature lines.
+- **One-Tap Guest Actions** — View **ID Photo** (pinch-to-zoom fullscreen viewer), Export **PDF Slip**, Check Out, Mark Paid, Call, and WhatsApp message right from each card.
 
 ## Simple Backup (Entries + All ID Proof Photos — Zero Setup!)
 

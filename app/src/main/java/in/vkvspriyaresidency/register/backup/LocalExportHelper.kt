@@ -29,6 +29,34 @@ object LocalExportHelper {
         summary
     }
 
+    suspend fun exportAndShareRegisterPdf(
+        context: Context,
+        entries: List<`in`.vkvspriyaresidency.register.data.RoomRegistration>,
+        filterLabel: String = "All Entries"
+    ): File = withContext(Dispatchers.IO) {
+        val cacheDir = File(context.cacheDir, "backups").apply { mkdirs() }
+        val file = File(cacheDir, "vkv_register_${Formatters.fileTimestamp()}.pdf")
+        PdfReportExporter.generateRegisterPdf(context, entries, file, filterLabel)
+        withContext(Dispatchers.Main) {
+            shareFile(context, file, "application/pdf", "Save / Share Room Register PDF")
+        }
+        file
+    }
+
+    suspend fun exportAndShareGuestSlipPdf(
+        context: Context,
+        entry: `in`.vkvspriyaresidency.register.data.RoomRegistration
+    ): File = withContext(Dispatchers.IO) {
+        val cacheDir = File(context.cacheDir, "backups").apply { mkdirs() }
+        val slug = PdfFormatUtils.sanitizeFileSlug(entry.guestName)
+        val file = File(cacheDir, "vkv_slip_${entry.unitCode}_${slug}_${Formatters.fileTimestamp()}.pdf")
+        PdfReportExporter.generateGuestSlipPdf(context, entry, file)
+        withContext(Dispatchers.Main) {
+            shareFile(context, file, "application/pdf", "Save / Share Guest Registration Slip PDF")
+        }
+        file
+    }
+
     suspend fun exportAndShareCsv(context: Context, db: AppDatabase) = withContext(Dispatchers.IO) {
         val entries = db.registrationDao().getAllOnce()
         val csv = BackupSerializer.toCsv(entries)

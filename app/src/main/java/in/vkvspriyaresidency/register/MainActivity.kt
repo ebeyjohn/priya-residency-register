@@ -179,6 +179,8 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
                 onCheckOut = vm::markCheckedOut,
                 onMarkPaid = vm::markPaid,
                 onDelete = vm::deleteEntry,
+                onExportPdf = { vm.exportRegisterPdf(useCurrentFilter = true) },
+                onExportGuestPdf = vm::exportGuestSlipPdf,
                 onAddForUnit = { unit ->
                     editingEntry = null
                     defaultUnit = unit
@@ -214,6 +216,7 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
                 onBackupNow = vm::runBackupNow,
                 onShareFullBackup = vm::shareFullBackupZip,
                 onRestoreBackupUri = vm::restoreFromBackupUri,
+                onExportPdf = { vm.exportRegisterPdf(useCurrentFilter = false) },
                 onExportCsv = vm::exportCsv,
                 onExportJson = vm::exportJson,
                 onExportDb = vm::exportSqliteDb,

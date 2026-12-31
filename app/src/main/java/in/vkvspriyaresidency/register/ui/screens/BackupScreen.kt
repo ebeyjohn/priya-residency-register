@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TableChart
@@ -72,6 +73,7 @@ fun BackupScreen(
     onBackupNow: () -> Unit,
     onShareFullBackup: () -> Unit,
     onRestoreBackupUri: (Uri) -> Unit,
+    onExportPdf: () -> Unit,
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit,
     onExportDb: () -> Unit,
@@ -352,6 +354,16 @@ fun BackupScreen(
                         Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Restore from Backup (.zip / .json)")
+                    }
+                    OutlinedButton(
+                        onClick = onExportPdf,
+                        enabled = !isBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Export Register PDF (with ID Photos)")
                     }
                     OutlinedButton(
                         onClick = onExportCsv,

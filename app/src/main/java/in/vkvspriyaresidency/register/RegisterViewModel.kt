@@ -301,6 +301,42 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun exportRegisterPdf(useCurrentFilter: Boolean = false) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val entries = if (useCurrentFilter) filteredEntries.value else allEntries.value
+                val filterLabel = if (useCurrentFilter) {
+                    val q = searchQuery.value.trim()
+                    when {
+                        q.isNotEmpty() -> "${statusFilter.value} · \"$q\""
+                        else -> statusFilter.value
+                    }
+                } else {
+                    "All Entries"
+                }
+                LocalExportHelper.exportAndShareRegisterPdf(app, entries, filterLabel)
+            } catch (ex: Exception) {
+                _toast.tryEmit("PDF export failed: ${ex.message}")
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun exportGuestSlipPdf(entry: RoomRegistration) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                LocalExportHelper.exportAndShareGuestSlipPdf(app, entry)
+            } catch (ex: Exception) {
+                _toast.tryEmit("Guest slip PDF failed: ${ex.message}")
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
     fun exportCsv() {
         viewModelScope.launch {
             try {

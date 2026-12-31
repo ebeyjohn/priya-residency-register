@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -83,6 +84,8 @@ fun RegisterScreen(
     onCheckOut: (RoomRegistration) -> Unit,
     onMarkPaid: (RoomRegistration) -> Unit,
     onDelete: (RoomRegistration) -> Unit,
+    onExportPdf: () -> Unit,
+    onExportGuestPdf: (RoomRegistration) -> Unit,
     onAddForUnit: (String) -> Unit,
     contentPadding: PaddingValues
 ) {
@@ -109,16 +112,32 @@ fun RegisterScreen(
     ) {
         // Brand Title Header
         item {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "VKV'S PRIYA RESIDENCY",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-                Text(
-                    text = "Room Register",
-                    style = MaterialTheme.typography.headlineSmall
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "VKV'S PRIYA RESIDENCY",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    Text(
+                        text = "Room Register",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                }
+                OutlinedButton(
+                    onClick = onExportPdf,
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.height(36.dp)
+                ) {
+                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("PDF", style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
 
@@ -253,6 +272,7 @@ fun RegisterScreen(
                     onMarkPaid = { onMarkPaid(entry) },
                     onDelete = { pendingDelete = entry },
                     onViewIdPhoto = { viewingPhotoEntry = entry },
+                    onExportGuestPdf = { onExportGuestPdf(entry) },
                     onCall = {
                         if (entry.phone.isNotBlank()) {
                             context.startActivity(
@@ -320,6 +340,7 @@ private fun RegistrationCard(
     onMarkPaid: () -> Unit,
     onDelete: () -> Unit,
     onViewIdPhoto: () -> Unit,
+    onExportGuestPdf: () -> Unit,
     onCall: () -> Unit,
     onWhatsApp: () -> Unit
 ) {
@@ -469,15 +490,24 @@ private fun RegistrationCard(
                 }
             }
 
-            if (entry.status == "Checked In" || entry.balanceDue > 0.0 || entry.phone.isNotBlank() || entry.idProofPhotoPath.isNotBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onExportGuestPdf,
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
                 ) {
-                    if (entry.idProofPhotoPath.isNotBlank()) {
+                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("PDF Slip", style = MaterialTheme.typography.labelMedium)
+                }
+                if (entry.idProofPhotoPath.isNotBlank()) {
                         OutlinedButton(
                             onClick = onViewIdPhoto,
                             shape = RoundedCornerShape(999.dp),
@@ -523,7 +553,6 @@ private fun RegistrationCard(
                             Text("WhatsApp", style = MaterialTheme.typography.labelMedium)
                         }
                     }
-                }
             }
         }
     }
