@@ -107,16 +107,29 @@ object IdPhotoStorage {
     suspend fun decodeBitmap(
         context: Context,
         fileName: String,
-        maxEdgePx: Int
+        maxEdgePx: Int,
+        useRgb565: Boolean = false
     ): Bitmap? = withContext(Dispatchers.IO) {
         val file = resolveFile(context, fileName) ?: return@withContext null
+        decodeBitmapFromFile(file, maxEdgePx, useRgb565)
+    }
+
+    fun decodeBitmapFromFile(
+        file: File,
+        maxEdgePx: Int,
+        useRgb565: Boolean = false
+    ): Bitmap? {
+        if (!file.exists() || !file.isFile) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxEdgePx)
-        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        BitmapFactory.decodeFile(file.absolutePath, opts)
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            if (useRgb565) inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        return BitmapFactory.decodeFile(file.absolutePath, opts)
     }
 
     fun deletePhoto(context: Context, fileName: String) {

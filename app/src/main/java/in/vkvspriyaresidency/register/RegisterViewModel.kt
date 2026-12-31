@@ -38,6 +38,9 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
     private val _statusFilter = MutableStateFlow("All")
     val statusFilter: StateFlow<String> = _statusFilter.asStateFlow()
 
+    private val _unitFilter = MutableStateFlow<String?>(null)
+    val unitFilter: StateFlow<String?> = _unitFilter.asStateFlow()
+
     private val _backupState = MutableStateFlow(prefs.load())
     val backupState: StateFlow<BackupStatusState> = _backupState.asStateFlow()
 
@@ -48,10 +51,11 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
     val toast = _toast.asSharedFlow()
 
     val filteredEntries: StateFlow<List<RoomRegistration>> = combine(
-        allEntries, _searchQuery, _statusFilter
-    ) { entries, query, filter ->
+        allEntries, _searchQuery, _statusFilter, _unitFilter
+    ) { entries, query, filter, unit ->
         val q = query.trim().lowercase()
         entries.filter { e ->
+            val matchesUnit = unit == null || e.unitCode == unit
             val matchesFilter = filter == "All" || e.status == filter
             val matchesQuery = q.isEmpty() ||
                 e.guestName.lowercase().contains(q) ||
@@ -61,7 +65,7 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                 e.idProofNumber.lowercase().contains(q) ||
                 e.homeCity.lowercase().contains(q) ||
                 e.vehicleNumber.lowercase().contains(q)
-            matchesFilter && matchesQuery
+            matchesUnit && matchesFilter && matchesQuery
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -71,6 +75,14 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
 
     fun setStatusFilter(filter: String) {
         _statusFilter.value = filter
+    }
+
+    fun toggleUnitFilter(unitCode: String) {
+        _unitFilter.value = if (_unitFilter.value == unitCode) null else unitCode
+    }
+
+    fun clearUnitFilter() {
+        _unitFilter.value = null
     }
 
     fun refreshBackupState() {
@@ -118,14 +130,6 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                 IdPhotoStorage.deletePhoto(app, entry.idProofPhotoPath)
             }
             _toast.tryEmit("Deleted entry for ${entry.guestName}")
-        }
-    }
-
-    fun clearAllEntries() {
-        viewModelScope.launch {
-            dao.deleteAll()
-            IdPhotoStorage.clearAllPhotos(app)
-            _toast.tryEmit("All registration entries and ID photos cleared")
         }
     }
 
@@ -301,21 +305,23 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun exportRegisterPdf(useCurrentFilter: Boolean = false) {
+    fun exportRegisterPdf(useCurrentFilter: Boolean = false, includePhotos: Boolean = true) {
         viewModelScope.launch {
             _isBusy.value = true
             try {
                 val entries = if (useCurrentFilter) filteredEntries.value else allEntries.value
                 val filterLabel = if (useCurrentFilter) {
-                    val q = searchQuery.value.trim()
-                    when {
-                        q.isNotEmpty() -> "${statusFilter.value} · \"$q\""
-                        else -> statusFilter.value
+                    val parts = buildList {
+                        unitFilter.value?.let { add("Unit $it") }
+                        if (statusFilter.value != "All") add(statusFilter.value)
+                        val q = searchQuery.value.trim()
+                        if (q.isNotEmpty()) add("\"$q\"")
                     }
+                    if (parts.isEmpty()) "All Entries" else parts.joinToString(" · ")
                 } else {
                     "All Entries"
                 }
-                LocalExportHelper.exportAndShareRegisterPdf(app, entries, filterLabel)
+                LocalExportHelper.exportAndShareRegisterPdf(app, entries, filterLabel, includePhotos)
             } catch (ex: Exception) {
                 _toast.tryEmit("PDF export failed: ${ex.message}")
             } finally {

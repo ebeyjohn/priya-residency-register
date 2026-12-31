@@ -17,6 +17,8 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
+import java.util.zip.CRC32
+import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -81,8 +83,12 @@ object BackupArchiveManager {
         }
     }
 
+    private const val IO_BUFFER_SIZE = 65536
+
     /**
      * Pure JVM zip packing helper (also exercised directly by unit tests).
+     * Already-compressed ID proof photos use [ZipEntry.STORED] (zero wasted CPU),
+     * while JSON/CSV/SQLite use [Deflater.BEST_SPEED] with 64 KB buffered I/O.
      */
     internal fun packZip(
         destinationZip: File,
@@ -93,17 +99,20 @@ object BackupArchiveManager {
     ): Int {
         destinationZip.parentFile?.mkdirs()
         var photoCount = 0
-        ZipOutputStream(BufferedOutputStream(FileOutputStream(destinationZip))).use { zos ->
+        val buffer = ByteArray(IO_BUFFER_SIZE)
+        val crc = CRC32()
+        ZipOutputStream(BufferedOutputStream(FileOutputStream(destinationZip), IO_BUFFER_SIZE)).use { zos ->
+            zos.setLevel(Deflater.BEST_SPEED)
             writeZipBytes(zos, JSON_ENTRY_NAME, jsonBytes)
             writeZipBytes(zos, CSV_ENTRY_NAME, csvBytes)
             if (dbFile != null && dbFile.exists()) {
-                writeZipFile(zos, DB_ENTRY_NAME, dbFile)
+                writeZipFileDeflated(zos, DB_ENTRY_NAME, dbFile, buffer)
             }
-            val seenNames = HashSet<String>()
+            val seenNames = HashSet<String>(photoFiles.size)
             for (photo in photoFiles) {
                 val safeName = sanitizePhotoFileName(photo.name) ?: continue
                 if (photo.exists() && photo.isFile && seenNames.add(safeName)) {
-                    writeZipFile(zos, "$PHOTOS_PREFIX$safeName", photo)
+                    writeZipFileStored(zos, "$PHOTOS_PREFIX$safeName", photo, buffer, crc)
                     photoCount++
                 }
             }
@@ -233,10 +242,56 @@ object BackupArchiveManager {
         zos.closeEntry()
     }
 
-    private fun writeZipFile(zos: ZipOutputStream, name: String, file: File) {
-        zos.putNextEntry(ZipEntry(name))
+    private fun writeZipFileDeflated(
+        zos: ZipOutputStream,
+        name: String,
+        file: File,
+        buffer: ByteArray
+    ) {
+        val entry = ZipEntry(name).apply { method = ZipEntry.DEFLATED }
+        zos.putNextEntry(entry)
         FileInputStream(file).use { input ->
-            input.copyTo(zos)
+            var read = input.read(buffer)
+            while (read >= 0) {
+                if (read > 0) zos.write(buffer, 0, read)
+                read = input.read(buffer)
+            }
+        }
+        zos.closeEntry()
+    }
+
+    private fun writeZipFileStored(
+        zos: ZipOutputStream,
+        name: String,
+        file: File,
+        buffer: ByteArray,
+        crc: CRC32
+    ) {
+        crc.reset()
+        var totalSize = 0L
+        FileInputStream(file).use { input ->
+            var read = input.read(buffer)
+            while (read >= 0) {
+                if (read > 0) {
+                    crc.update(buffer, 0, read)
+                    totalSize += read
+                }
+                read = input.read(buffer)
+            }
+        }
+        val entry = ZipEntry(name).apply {
+            method = ZipEntry.STORED
+            size = totalSize
+            compressedSize = totalSize
+            this.crc = crc.value
+        }
+        zos.putNextEntry(entry)
+        FileInputStream(file).use { input ->
+            var read = input.read(buffer)
+            while (read >= 0) {
+                if (read > 0) zos.write(buffer, 0, read)
+                read = input.read(buffer)
+            }
         }
         zos.closeEntry()
     }

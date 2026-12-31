@@ -85,6 +85,7 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
     val filteredEntries by vm.filteredEntries.collectAsStateWithLifecycle()
     val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
     val statusFilter by vm.statusFilter.collectAsStateWithLifecycle()
+    val unitFilter by vm.unitFilter.collectAsStateWithLifecycle()
     val backupState by vm.backupState.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
     val photoCount = remember(allEntries) { allEntries.count { it.idProofPhotoPath.isNotBlank() } }
@@ -129,7 +130,7 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
                 ExtendedFloatingActionButton(
                     onClick = {
                         editingEntry = null
-                        defaultUnit = "1A1"
+                        defaultUnit = unitFilter ?: "1A1"
                         showForm = true
                     },
                     containerColor = BrandGreen,
@@ -169,8 +170,11 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
                 filteredEntries = filteredEntries,
                 searchQuery = searchQuery,
                 statusFilter = statusFilter,
+                unitFilter = unitFilter,
                 onSearchChange = vm::setSearchQuery,
                 onFilterChange = vm::setStatusFilter,
+                onToggleUnitFilter = vm::toggleUnitFilter,
+                onClearUnitFilter = vm::clearUnitFilter,
                 onEditEntry = { entry ->
                     editingEntry = entry
                     defaultUnit = entry.unitCode
@@ -179,13 +183,8 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
                 onCheckOut = vm::markCheckedOut,
                 onMarkPaid = vm::markPaid,
                 onDelete = vm::deleteEntry,
-                onExportPdf = { vm.exportRegisterPdf(useCurrentFilter = true) },
+                onExportPdf = { vm.exportRegisterPdf(useCurrentFilter = true, includePhotos = true) },
                 onExportGuestPdf = vm::exportGuestSlipPdf,
-                onAddForUnit = { unit ->
-                    editingEntry = null
-                    defaultUnit = unit
-                    showForm = true
-                },
                 contentPadding = padding
             )
 
@@ -216,12 +215,13 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
                 onBackupNow = vm::runBackupNow,
                 onShareFullBackup = vm::shareFullBackupZip,
                 onRestoreBackupUri = vm::restoreFromBackupUri,
-                onExportPdf = { vm.exportRegisterPdf(useCurrentFilter = false) },
+                onExportPdf = { includePhotos ->
+                    vm.exportRegisterPdf(useCurrentFilter = false, includePhotos = includePhotos)
+                },
                 onExportCsv = vm::exportCsv,
                 onExportJson = vm::exportJson,
                 onExportDb = vm::exportSqliteDb,
                 onAddSamples = vm::addSampleEntries,
-                onClearAll = vm::clearAllEntries,
                 onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                 contentPadding = padding
             )

@@ -4,9 +4,10 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,13 +19,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
 import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Edit
@@ -72,21 +73,26 @@ import `in`.vkvspriyaresidency.register.ui.theme.StatusErrorText
 import `in`.vkvspriyaresidency.register.ui.theme.StatusWarnText
 import `in`.vkvspriyaresidency.register.util.Formatters
 
+private val STATUS_FILTER_OPTIONS = listOf("All", "Checked In", "Upcoming", "Checked Out", "Cancelled")
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RegisterScreen(
     allEntries: List<RoomRegistration>,
     filteredEntries: List<RoomRegistration>,
     searchQuery: String,
     statusFilter: String,
+    unitFilter: String?,
     onSearchChange: (String) -> Unit,
     onFilterChange: (String) -> Unit,
+    onToggleUnitFilter: (String) -> Unit,
+    onClearUnitFilter: () -> Unit,
     onEditEntry: (RoomRegistration) -> Unit,
     onCheckOut: (RoomRegistration) -> Unit,
     onMarkPaid: (RoomRegistration) -> Unit,
     onDelete: (RoomRegistration) -> Unit,
     onExportPdf: () -> Unit,
     onExportGuestPdf: (RoomRegistration) -> Unit,
-    onAddForUnit: (String) -> Unit,
     contentPadding: PaddingValues
 ) {
     val context = LocalContext.current
@@ -99,6 +105,7 @@ fun RegisterScreen(
     val monthRevenue = remember(allEntries) {
         allEntries.filter { it.isInCurrentMonth() && it.status != "Cancelled" }.sumOf { it.advancePaid }
     }
+    val formattedMonthRevenue = remember(monthRevenue) { Formatters.formatInr(monthRevenue) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -111,7 +118,7 @@ fun RegisterScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Brand Title Header
-        item {
+        item(key = "header", contentType = "header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -142,7 +149,7 @@ fun RegisterScreen(
         }
 
         // KPI Strip
-        item {
+        item(key = "kpi", contentType = "kpi") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -159,36 +166,69 @@ fun RegisterScreen(
                     modifier = Modifier.weight(1f)
                 )
                 KpiMiniCard(
-                    value = Formatters.formatInr(monthRevenue),
+                    value = formattedMonthRevenue,
                     label = "This Month",
                     modifier = Modifier.weight(1.25f)
                 )
             }
         }
 
-        // 4 Apartment Quick Status Chips
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AppConstants.APARTMENT_UNITS.forEach { code ->
-                    UnitStatusChip(
-                        unitCode = code,
-                        occupied = code in occupiedUnits,
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable {
-                                val existing = activeToday.firstOrNull { it.unitCode == code }
-                                if (existing != null) onEditEntry(existing) else onAddForUnit(code)
-                            }
-                    )
+        // 4 Apartment Quick Filter Chips (tap to filter list; tap again to clear)
+        item(key = "unit_chips", contentType = "unit_chips") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppConstants.APARTMENT_UNITS.forEach { code ->
+                        UnitStatusChip(
+                            unitCode = code,
+                            occupied = code in occupiedUnits,
+                            selected = unitFilter == code,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onToggleUnitFilter(code) }
+                        )
+                    }
+                }
+                if (unitFilter != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Filtered by Unit $unitFilter (${filteredEntries.size} shown)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = BrandGreen,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clickable { onClearUnitFilter() }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Show all",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = BrandGreen
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                Icons.Outlined.Close,
+                                contentDescription = "Clear unit filter",
+                                tint = BrandGreen,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
 
         // Search Box
-        item {
+        item(key = "search", contentType = "search") {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchChange,
@@ -206,15 +246,14 @@ fun RegisterScreen(
             )
         }
 
-        // Status Filter Chips
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Status Filter Chips (FlowRow avoids nested horizontal scroll fighting vertical drag)
+        item(key = "status_chips", contentType = "status_chips") {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                listOf("All", "Checked In", "Upcoming", "Checked Out", "Cancelled").forEach { filter ->
+                STATUS_FILTER_OPTIONS.forEach { filter ->
                     val selected = statusFilter == filter
                     FilterChip(
                         selected = selected,
@@ -232,7 +271,7 @@ fun RegisterScreen(
         }
 
         if (filteredEntries.isEmpty()) {
-            item {
+            item(key = "empty", contentType = "empty") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(18.dp),
@@ -255,7 +294,7 @@ fun RegisterScreen(
                             text = if (allEntries.isEmpty()) {
                                 "Tap + New Entry to register your first guest. All entries stay saved offline on this device and back up weekly."
                             } else {
-                                "Try clearing your search or switching the status filter."
+                                "Try clearing the apartment filter, search box, or status filter."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = BrandMuted
@@ -264,7 +303,11 @@ fun RegisterScreen(
                 }
             }
         } else {
-            items(filteredEntries, key = { it.id }) { entry ->
+            items(
+                items = filteredEntries,
+                key = { it.id },
+                contentType = { "registration_card" }
+            ) { entry ->
                 RegistrationCard(
                     entry = entry,
                     onEdit = { onEditEntry(entry) },
@@ -332,6 +375,7 @@ fun RegisterScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RegistrationCard(
     entry: RoomRegistration,
@@ -344,6 +388,23 @@ private fun RegistrationCard(
     onCall: () -> Unit,
     onWhatsApp: () -> Unit
 ) {
+    val dateRangeLabel = remember(entry.checkInEpochDay, entry.checkOutEpochDay) {
+        "${Formatters.formatDateRange(entry.checkInEpochDay, entry.checkOutEpochDay)} (${entry.nights}n)"
+    }
+    val metaLine = remember(entry.phone, entry.homeCity, entry.idProofType, entry.idProofNumber) {
+        buildList {
+            if (entry.phone.isNotBlank()) add(entry.phone)
+            if (entry.homeCity.isNotBlank()) add(entry.homeCity)
+            if (entry.maskedIdNumber.isNotBlank()) add("${entry.idProofType} ${entry.maskedIdNumber}")
+        }.joinToString(" · ")
+    }
+    val rentLabel = remember(entry.totalAmount) {
+        if (entry.totalAmount > 0) Formatters.formatInr(entry.totalAmount) else "Rate not set"
+    }
+    val balanceLabel = remember(entry.balanceDue, entry.paymentMode) {
+        "Balance due: ${Formatters.formatInr(entry.balanceDue)} (${entry.paymentMode})"
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -403,18 +464,13 @@ private fun RegistrationCard(
             ) {
                 Column {
                     Text(
-                        text = "${Formatters.formatDateRange(entry.checkInEpochDay, entry.checkOutEpochDay)} (${entry.nights}n)",
+                        text = dateRangeLabel,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
-                    val metaParts = buildList {
-                        if (entry.phone.isNotBlank()) add(entry.phone)
-                        if (entry.homeCity.isNotBlank()) add(entry.homeCity)
-                        if (entry.maskedIdNumber.isNotBlank()) add("${entry.idProofType} ${entry.maskedIdNumber}")
-                    }
-                    if (metaParts.isNotEmpty()) {
+                    if (metaLine.isNotEmpty()) {
                         Text(
-                            text = metaParts.joinToString(" · "),
+                            text = metaLine,
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -451,7 +507,7 @@ private fun RegistrationCard(
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = if (entry.totalAmount > 0) Formatters.formatInr(entry.totalAmount) else "Rate not set",
+                            text = rentLabel,
                             style = MaterialTheme.typography.titleMedium,
                             color = BrandGreen,
                             fontWeight = FontWeight.Bold
@@ -463,7 +519,7 @@ private fun RegistrationCard(
                     }
                     if (entry.balanceDue > 0.0) {
                         Text(
-                            text = "Balance due: ${Formatters.formatInr(entry.balanceDue)} (${entry.paymentMode})",
+                            text = balanceLabel,
                             style = MaterialTheme.typography.bodySmall,
                             color = StatusWarnText
                         )
@@ -491,11 +547,10 @@ private fun RegistrationCard(
             }
 
             Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OutlinedButton(
                     onClick = onExportGuestPdf,
@@ -508,51 +563,51 @@ private fun RegistrationCard(
                     Text("PDF Slip", style = MaterialTheme.typography.labelMedium)
                 }
                 if (entry.idProofPhotoPath.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = onViewIdPhoto,
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Icon(Icons.Outlined.Badge, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("ID Photo", style = MaterialTheme.typography.labelMedium)
-                        }
+                    OutlinedButton(
+                        onClick = onViewIdPhoto,
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(Icons.Outlined.Badge, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("ID Photo", style = MaterialTheme.typography.labelMedium)
                     }
-                    if (entry.status == "Checked In") {
-                        OutlinedButton(
-                            onClick = onCheckOut,
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.ExitToApp, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Check Out", style = MaterialTheme.typography.labelMedium)
-                        }
+                }
+                if (entry.status == "Checked In") {
+                    OutlinedButton(
+                        onClick = onCheckOut,
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.ExitToApp, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Check Out", style = MaterialTheme.typography.labelMedium)
                     }
-                    if (entry.balanceDue > 0.0) {
-                        OutlinedButton(
-                            onClick = onMarkPaid,
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Mark Paid", style = MaterialTheme.typography.labelMedium)
-                        }
+                }
+                if (entry.balanceDue > 0.0) {
+                    OutlinedButton(
+                        onClick = onMarkPaid,
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Mark Paid", style = MaterialTheme.typography.labelMedium)
                     }
-                    if (entry.phone.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = onWhatsApp,
-                            shape = RoundedCornerShape(999.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            modifier = Modifier.height(34.dp)
-                        ) {
-                            Text("WhatsApp", style = MaterialTheme.typography.labelMedium)
-                        }
+                }
+                if (entry.phone.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = onWhatsApp,
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text("WhatsApp", style = MaterialTheme.typography.labelMedium)
                     }
+                }
             }
         }
     }

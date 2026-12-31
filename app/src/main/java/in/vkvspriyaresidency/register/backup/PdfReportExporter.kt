@@ -13,9 +13,12 @@ import `in`.vkvspriyaresidency.register.data.RoomRegistration
 import `in`.vkvspriyaresidency.register.util.Formatters
 import `in`.vkvspriyaresidency.register.util.IdPhotoStorage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.coroutines.coroutineContext
 import kotlin.math.min
 
 data class PdfRegisterSummary(
@@ -113,14 +116,18 @@ object PdfFormatUtils {
 
 /**
  * Generates clean, printable A4 PDFs using Android's native [PdfDocument] API:
- * - Full Room Register report (summary KPIs + paginated table + ID proof photo appendix)
- * - Single-guest printable Registration Slip (details + payment + embedded ID proof photo + signature lines)
+ * - Pre-allocated [PdfPaints] eliminate per-row allocations on large datasets.
+ * - Optional ID photo appendix uses fast RGB_565 decoding sized for crisp 2×2 A4 printing.
+ * - Buffered 64 KB output writes large PDFs quickly.
  */
 object PdfReportExporter {
     private const val PAGE_WIDTH = 595   // A4 portrait width (pt)
     private const val PAGE_HEIGHT = 842  // A4 portrait height (pt)
     private const val MARGIN = 28f
     private const val CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2
+    private const val IO_BUFFER_SIZE = 65536
+    private const val APPENDIX_PHOTO_MAX_EDGE = 720
+    private const val SLIP_PHOTO_MAX_EDGE = 1200
 
     private val COLOR_GREEN = Color.parseColor("#214431")
     private val COLOR_CREAM = Color.parseColor("#FBF8F1")
@@ -132,20 +139,89 @@ object PdfReportExporter {
     private val COLOR_WARN = Color.parseColor("#9A4A10")
     private val COLOR_GOLD = Color.parseColor("#B68545")
 
+    private class PdfPaints {
+        private val regular = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        private val bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+
+        val fillGreen = fill(COLOR_GREEN)
+        val fillGold = fill(COLOR_GOLD)
+        val fillCream = fill(COLOR_CREAM)
+        val fillSage = fill(COLOR_SAGE)
+        val fillStripe = fill(COLOR_STRIPE)
+
+        val strokeBorderThin = stroke(COLOR_BORDER, 0.5f)
+        val strokeBorderMed = stroke(COLOR_BORDER, 0.7f)
+        val strokeBorderStrong = stroke(COLOR_BORDER, 0.85f)
+        val strokeSigLine = stroke(COLOR_MUTED, 0.8f)
+
+        val bannerKicker = text(9.5f, COLOR_CREAM, bold)
+        val bannerTitle = text(18f, Color.WHITE, bold)
+        val bannerMeta = text(7.6f, Color.parseColor("#DDE6DF"), regular)
+        val bannerSub = text(7.4f, Color.parseColor("#C7D4CA"), regular)
+        val miniHeader = text(11f, Color.WHITE, bold)
+
+        val sectionGold = text(8.5f, COLOR_GOLD, bold)
+        val kpiLabel = text(6.6f, COLOR_MUTED, bold)
+        val kpiGreen = text(11.5f, COLOR_GREEN, bold)
+        val kpiWarn = text(11.5f, COLOR_WARN, bold)
+        val kpiText = text(11.5f, COLOR_TEXT, bold)
+
+        val tableHeader = text(7.4f, Color.WHITE, bold)
+        val unitBold = text(8.2f, COLOR_GREEN, bold)
+        val rowPrimary = text(7.4f, COLOR_TEXT, bold)
+        val rowSecondary = text(6.6f, COLOR_MUTED, regular)
+        val rowPaidGreen = text(6.5f, COLOR_GREEN, regular)
+        val rowPaidWarn = text(6.5f, COLOR_WARN, regular)
+        val rowStatus = text(6.6f, COLOR_TEXT, bold)
+        val totalsBold = text(8.2f, COLOR_GREEN, bold)
+
+        val fieldLabel = text(6.6f, COLOR_MUTED, bold)
+        val fieldValue = text(9.6f, COLOR_TEXT, bold)
+        val noteText = text(8.8f, COLOR_TEXT, regular)
+        val bodyMuted = text(10f, COLOR_MUTED, regular)
+        val bodyEmpty = text(12f, COLOR_MUTED, regular)
+
+        val photoTitle = text(9.2f, COLOR_GREEN, bold)
+        val photoSub = text(6.9f, COLOR_MUTED, regular)
+
+        val footerLeft = text(6.8f, COLOR_MUTED, regular)
+        val footerRight = text(6.8f, COLOR_MUTED, bold)
+        val sigLabel = text(8.5f, COLOR_MUTED, regular)
+        val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        private fun text(size: Float, color: Int, tf: Typeface) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size
+            this.color = color
+            typeface = tf
+        }
+
+        private fun fill(color: Int) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            this.color = color
+        }
+
+        private fun stroke(color: Int, width: Float) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = width
+            this.color = color
+        }
+    }
+
     suspend fun generateRegisterPdf(
         context: Context,
         entries: List<RoomRegistration>,
         destinationFile: File,
-        filterLabel: String = "All Entries"
+        filterLabel: String = "All Entries",
+        includePhotos: Boolean = true
     ): File = withContext(Dispatchers.IO) {
         destinationFile.parentFile?.mkdirs()
         val summary = PdfFormatUtils.computeSummary(entries)
+        val paints = PdfPaints()
         val doc = PdfDocument()
         var pageNumber = 0
         val generatedText = Formatters.formatDateTime(System.currentTimeMillis())
 
         try {
-            // Table columns totaling 539pt (= CONTENT_WIDTH)
             val colX = floatArrayOf(
                 MARGIN,          // 0: Unit (40)
                 MARGIN + 40f,    // 1: Guest & Phone (128)
@@ -158,6 +234,9 @@ object PdfReportExporter {
             val rowHeight = 32f
             val tableHeaderHeight = 22f
             val maxTableBottom = PAGE_HEIGHT - 44f
+            val headerLabels = arrayOf("Unit", "Guest & Phone", "Stay Dates", "Guests / Source", "ID Proof", "Rent / Paid", "Status")
+            val reusableRect = RectF()
+            val reusableSrc = Rect()
 
             fun startPage(isFirst: Boolean): PdfDocument.Page {
                 pageNumber++
@@ -168,11 +247,12 @@ object PdfReportExporter {
                 if (isFirst) {
                     drawFullBanner(
                         canvas = canvas,
+                        paints = paints,
                         title = "Room Register Report",
                         subtitle = "Filter: $filterLabel  ·  Generated: $generatedText"
                     )
                 } else {
-                    drawMiniHeader(canvas, "VKV's Priya Residency — Room Register ($filterLabel)")
+                    drawMiniHeader(canvas, paints, "VKV's Priya Residency — Room Register ($filterLabel)")
                 }
                 return page
             }
@@ -181,87 +261,98 @@ object PdfReportExporter {
             var canvas = page.canvas
             var y = 104f
 
-            // Summary KPI Strip
-            drawKpiStrip(canvas, y, summary)
+            drawKpiStrip(canvas, paints, reusableRect, y, summary)
             y += 58f
 
             if (entries.isEmpty()) {
-                val emptyPaint = paint(12f, COLOR_MUTED, false)
-                canvas.drawText("No room registration entries match this export.", MARGIN, y + 28f, emptyPaint)
-                drawFooter(canvas, pageNumber, generatedText)
+                canvas.drawText("No room registration entries match this export.", MARGIN, y + 28f, paints.bodyEmpty)
+                drawFooter(canvas, paints, pageNumber, generatedText)
                 doc.finishPage(page)
             } else {
-                drawTableHeader(canvas, y, colX, tableHeaderHeight)
+                drawTableHeader(canvas, paints, y, colX, tableHeaderHeight, headerLabels)
                 y += tableHeaderHeight
 
                 entries.forEachIndexed { idx, entry ->
                     if (y + rowHeight > maxTableBottom) {
-                        drawFooter(canvas, pageNumber, generatedText)
+                        coroutineContext.ensureActive()
+                        drawFooter(canvas, paints, pageNumber, generatedText)
                         doc.finishPage(page)
                         page = startPage(isFirst = false)
                         canvas = page.canvas
                         y = 58f
-                        drawTableHeader(canvas, y, colX, tableHeaderHeight)
+                        drawTableHeader(canvas, paints, y, colX, tableHeaderHeight, headerLabels)
                         y += tableHeaderHeight
                     }
-                    drawTableRow(canvas, y, rowHeight, colX, entry, striped = idx % 2 == 1)
+                    drawTableRow(canvas, paints, y, rowHeight, colX, entry, striped = idx % 2 == 1)
                     y += rowHeight
                 }
 
-                // Totals strip at bottom of table
                 if (y + 24f > maxTableBottom) {
-                    drawFooter(canvas, pageNumber, generatedText)
+                    drawFooter(canvas, paints, pageNumber, generatedText)
                     doc.finishPage(page)
                     page = startPage(isFirst = false)
                     canvas = page.canvas
                     y = 58f
                 }
-                val totalBox = RectF(MARGIN, y + 2f, PAGE_WIDTH - MARGIN, y + 24f)
-                canvas.drawRect(totalBox, fillPaint(COLOR_SAGE))
-                canvas.drawRect(totalBox, strokePaint(COLOR_BORDER, 0.7f))
-                val bold = paint(8.2f, COLOR_GREEN, true)
+                reusableRect.set(MARGIN, y + 2f, PAGE_WIDTH - MARGIN, y + 24f)
+                canvas.drawRect(reusableRect, paints.fillSage)
+                canvas.drawRect(reusableRect, paints.strokeBorderMed)
                 canvas.drawText(
                     "Totals (excl. cancelled): ${summary.totalGuests} guests  ·  Rent: ${Formatters.formatInr(summary.totalRent)}  ·  Collected: ${Formatters.formatInr(summary.totalCollected)}  ·  Balance Due: ${Formatters.formatInr(summary.totalBalance)}",
                     MARGIN + 8f,
                     y + 16f,
-                    bold
+                    paints.totalsBold
                 )
-                drawFooter(canvas, pageNumber, generatedText)
+                drawFooter(canvas, paints, pageNumber, generatedText)
                 doc.finishPage(page)
             }
 
-            // ID Proof Photos Appendix (2x2 grid per A4 page)
-            val entriesWithPhotos = entries.filter {
-                it.idProofPhotoPath.isNotBlank() && IdPhotoStorage.resolveFile(context, it.idProofPhotoPath) != null
-            }
-            if (entriesWithPhotos.isNotEmpty()) {
-                val perPage = 4
-                val gap = 14f
-                val cardW = (CONTENT_WIDTH - gap) / 2f
-                val cardH = 330f
-                val chunks = entriesWithPhotos.chunked(perPage)
-                for (chunk in chunks) {
-                    pageNumber++
-                    val info = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
-                    val photoPage = doc.startPage(info)
-                    val pCanvas = photoPage.canvas
-                    pCanvas.drawColor(Color.WHITE)
-                    drawMiniHeader(pCanvas, "VKV's Priya Residency — Guest ID Proof Photos")
+            // ID Proof Photos Appendix (single resolveFile pass, fast RGB_565 decoding)
+            if (includePhotos) {
+                val entriesWithPhotos = entries.mapNotNull { entry ->
+                    if (entry.idProofPhotoPath.isBlank()) null
+                    else IdPhotoStorage.resolveFile(context, entry.idProofPhotoPath)?.let { file -> entry to file }
+                }
+                if (entriesWithPhotos.isNotEmpty()) {
+                    val gap = 14f
+                    val cardW = (CONTENT_WIDTH - gap) / 2f
+                    val cardH = 330f
+                    val chunks = entriesWithPhotos.chunked(4)
+                    for (chunk in chunks) {
+                        coroutineContext.ensureActive()
+                        pageNumber++
+                        val info = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
+                        val photoPage = doc.startPage(info)
+                        val pCanvas = photoPage.canvas
+                        pCanvas.drawColor(Color.WHITE)
+                        drawMiniHeader(pCanvas, paints, "VKV's Priya Residency — Guest ID Proof Photos")
 
-                    val topY = 58f
-                    chunk.forEachIndexed { idx, entry ->
-                        val col = idx % 2
-                        val row = idx / 2
-                        val left = MARGIN + col * (cardW + gap)
-                        val top = topY + row * (cardH + gap)
-                        drawPhotoAppendixCard(context, pCanvas, entry, left, top, cardW, cardH)
+                        val topY = 58f
+                        chunk.forEachIndexed { idx, (entry, photoFile) ->
+                            val col = idx % 2
+                            val row = idx / 2
+                            val left = MARGIN + col * (cardW + gap)
+                            val top = topY + row * (cardH + gap)
+                            drawPhotoAppendixCard(
+                                canvas = pCanvas,
+                                paints = paints,
+                                reusableRect = reusableRect,
+                                reusableSrc = reusableSrc,
+                                entry = entry,
+                                photoFile = photoFile,
+                                left = left,
+                                top = top,
+                                width = cardW,
+                                height = cardH
+                            )
+                        }
+                        drawFooter(pCanvas, paints, pageNumber, generatedText)
+                        doc.finishPage(photoPage)
                     }
-                    drawFooter(pCanvas, pageNumber, generatedText)
-                    doc.finishPage(photoPage)
                 }
             }
 
-            FileOutputStream(destinationFile).use { out ->
+            BufferedOutputStream(FileOutputStream(destinationFile), IO_BUFFER_SIZE).use { out ->
                 doc.writeTo(out)
             }
             destinationFile
@@ -276,8 +367,11 @@ object PdfReportExporter {
         destinationFile: File
     ): File = withContext(Dispatchers.IO) {
         destinationFile.parentFile?.mkdirs()
+        val paints = PdfPaints()
         val doc = PdfDocument()
         val generatedText = Formatters.formatDateTime(System.currentTimeMillis())
+        val rect = RectF()
+        val srcRect = Rect()
 
         try {
             val info = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
@@ -287,46 +381,44 @@ object PdfReportExporter {
 
             drawFullBanner(
                 canvas = canvas,
+                paints = paints,
                 title = "Guest Registration Slip — Unit ${entry.unitCode}",
                 subtitle = "Generated: $generatedText  ·  Status: ${entry.status}"
             )
 
             var y = 104f
 
-            // Guest Identity Card
-            val boxRect = RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + 186f)
-            canvas.drawRoundRect(boxRect, 8f, 8f, fillPaint(COLOR_CREAM))
-            canvas.drawRoundRect(boxRect, 8f, 8f, strokePaint(COLOR_BORDER, 0.9f))
+            rect.set(MARGIN, y, PAGE_WIDTH - MARGIN, y + 186f)
+            canvas.drawRoundRect(rect, 8f, 8f, paints.fillCream)
+            canvas.drawRoundRect(rect, 8f, 8f, paints.strokeBorderStrong)
 
-            canvas.drawText("GUEST & STAY DETAILS", MARGIN + 14f, y + 20f, paint(8.5f, COLOR_GOLD, true))
+            canvas.drawText("GUEST & STAY DETAILS", MARGIN + 14f, y + 20f, paints.sectionGold)
             val halfW = CONTENT_WIDTH / 2f
-            drawField(canvas, MARGIN + 14f, y + 40f, "Primary Guest", entry.guestName, halfW - 20f)
-            drawField(canvas, MARGIN + halfW + 6f, y + 40f, "Phone / WhatsApp", entry.phone.ifBlank { "—" }, halfW - 20f)
+            drawField(canvas, paints, MARGIN + 14f, y + 40f, "Primary Guest", entry.guestName, halfW - 20f)
+            drawField(canvas, paints, MARGIN + halfW + 6f, y + 40f, "Phone / WhatsApp", entry.phone.ifBlank { "—" }, halfW - 20f)
 
-            drawField(canvas, MARGIN + 14f, y + 74f, "Check-in Date", Formatters.formatDate(entry.checkInEpochDay), halfW - 20f)
-            drawField(canvas, MARGIN + halfW + 6f, y + 74f, "Check-out Date", "${Formatters.formatDate(entry.checkOutEpochDay)} (${entry.nights}n)", halfW - 20f)
+            drawField(canvas, paints, MARGIN + 14f, y + 74f, "Check-in Date", Formatters.formatDate(entry.checkInEpochDay), halfW - 20f)
+            drawField(canvas, paints, MARGIN + halfW + 6f, y + 74f, "Check-out Date", "${Formatters.formatDate(entry.checkOutEpochDay)} (${entry.nights}n)", halfW - 20f)
 
-            drawField(canvas, MARGIN + 14f, y + 108f, "Guests / Stay Type", "${entry.guestCount} of 5  ·  ${entry.stayType}", halfW - 20f)
-            drawField(canvas, MARGIN + halfW + 6f, y + 108f, "Booking Source", entry.bookingSource, halfW - 20f)
+            drawField(canvas, paints, MARGIN + 14f, y + 108f, "Guests / Stay Type", "${entry.guestCount} of 5  ·  ${entry.stayType}", halfW - 20f)
+            drawField(canvas, paints, MARGIN + halfW + 6f, y + 108f, "Booking Source", entry.bookingSource, halfW - 20f)
 
-            drawField(canvas, MARGIN + 14f, y + 142f, "ID Proof", "${entry.idProofType}${if (entry.idProofNumber.isNotBlank()) ": ${entry.idProofNumber}" else ""}", halfW - 20f)
-            drawField(canvas, MARGIN + halfW + 6f, y + 142f, "Home City / Vehicle", listOf(entry.homeCity, entry.vehicleNumber).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "—" }, halfW - 20f)
+            drawField(canvas, paints, MARGIN + 14f, y + 142f, "ID Proof", "${entry.idProofType}${if (entry.idProofNumber.isNotBlank()) ": ${entry.idProofNumber}" else ""}", halfW - 20f)
+            drawField(canvas, paints, MARGIN + halfW + 6f, y + 142f, "Home City / Vehicle", listOf(entry.homeCity, entry.vehicleNumber).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "—" }, halfW - 20f)
 
             y += 198f
 
-            // Payment Summary Strip
-            val payRect = RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + 60f)
-            canvas.drawRoundRect(payRect, 8f, 8f, fillPaint(COLOR_SAGE))
-            canvas.drawRoundRect(payRect, 8f, 8f, strokePaint(COLOR_BORDER, 0.8f))
+            rect.set(MARGIN, y, PAGE_WIDTH - MARGIN, y + 60f)
+            canvas.drawRoundRect(rect, 8f, 8f, paints.fillSage)
+            canvas.drawRoundRect(rect, 8f, 8f, paints.strokeBorderStrong)
             val qW = CONTENT_WIDTH / 4f
-            drawKpiBoxText(canvas, MARGIN + 12f, y + 20f, "TOTAL RENT", if (entry.totalAmount > 0) Formatters.formatInr(entry.totalAmount) else "—", COLOR_GREEN)
-            drawKpiBoxText(canvas, MARGIN + qW + 10f, y + 20f, "PAID / ADVANCE", Formatters.formatInr(entry.advancePaid), COLOR_GREEN)
-            drawKpiBoxText(canvas, MARGIN + qW * 2 + 10f, y + 20f, "BALANCE DUE", Formatters.formatInr(entry.balanceDue), if (entry.balanceDue > 0) COLOR_WARN else COLOR_GREEN)
-            drawKpiBoxText(canvas, MARGIN + qW * 3 + 10f, y + 20f, "PAYMENT", "${entry.paymentStatus} · ${entry.paymentMode}", COLOR_TEXT)
+            drawKpiBoxText(canvas, paints, MARGIN + 12f, y + 20f, "TOTAL RENT", if (entry.totalAmount > 0) Formatters.formatInr(entry.totalAmount) else "—", paints.kpiGreen)
+            drawKpiBoxText(canvas, paints, MARGIN + qW + 10f, y + 20f, "PAID / ADVANCE", Formatters.formatInr(entry.advancePaid), paints.kpiGreen)
+            drawKpiBoxText(canvas, paints, MARGIN + qW * 2 + 10f, y + 20f, "BALANCE DUE", Formatters.formatInr(entry.balanceDue), if (entry.balanceDue > 0) paints.kpiWarn else paints.kpiGreen)
+            drawKpiBoxText(canvas, paints, MARGIN + qW * 3 + 10f, y + 20f, "PAYMENT", "${entry.paymentStatus} · ${entry.paymentMode}", paints.kpiText)
 
             y += 72f
 
-            // Purpose & Notes
             val metaLines = buildList {
                 if (entry.purposeOfVisit.isNotBlank()) add("Purpose of Visit: ${entry.purposeOfVisit}")
                 if (entry.notes.isNotBlank()) add("Notes: ${entry.notes}")
@@ -335,30 +427,34 @@ object PdfReportExporter {
                 val noteText = metaLines.joinToString("   |   ")
                 val wrapped = PdfFormatUtils.wrapText(noteText, maxCharsPerLine = 92, maxLines = 3)
                 val noteH = 22f + wrapped.size * 13f
-                val noteRect = RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + noteH)
-                canvas.drawRoundRect(noteRect, 6f, 6f, fillPaint(COLOR_STRIPE))
-                canvas.drawRoundRect(noteRect, 6f, 6f, strokePaint(COLOR_BORDER, 0.6f))
+                rect.set(MARGIN, y, PAGE_WIDTH - MARGIN, y + noteH)
+                canvas.drawRoundRect(rect, 6f, 6f, paints.fillStripe)
+                canvas.drawRoundRect(rect, 6f, 6f, paints.strokeBorderMed)
                 wrapped.forEachIndexed { idx, line ->
-                    canvas.drawText(line, MARGIN + 12f, y + 18f + idx * 13f, paint(8.8f, COLOR_TEXT, false))
+                    canvas.drawText(line, MARGIN + 12f, y + 18f + idx * 13f, paints.noteText)
                 }
                 y += noteH + 12f
             }
 
-            // Attached ID Proof Photo Section
             val signatureTop = PAGE_HEIGHT - 104f
             val photoSectionH = (signatureTop - y - 16f).coerceAtLeast(180f)
-            val photoFrame = RectF(MARGIN, y, PAGE_WIDTH - MARGIN, y + photoSectionH)
-            canvas.drawRoundRect(photoFrame, 8f, 8f, strokePaint(COLOR_BORDER, 0.8f))
-            canvas.drawText("ATTACHED ID PROOF PHOTO", MARGIN + 14f, y + 20f, paint(8.5f, COLOR_GOLD, true))
+            rect.set(MARGIN, y, PAGE_WIDTH - MARGIN, y + photoSectionH)
+            canvas.drawRoundRect(rect, 8f, 8f, paints.strokeBorderStrong)
+            canvas.drawText("ATTACHED ID PROOF PHOTO", MARGIN + 14f, y + 20f, paints.sectionGold)
 
-            val hasPhoto = entry.idProofPhotoPath.isNotBlank() &&
-                IdPhotoStorage.resolveFile(context, entry.idProofPhotoPath) != null
-            if (hasPhoto) {
-                val bmp = IdPhotoStorage.decodeBitmap(context, entry.idProofPhotoPath, maxEdgePx = 1400)
+            val photoFile = if (entry.idProofPhotoPath.isNotBlank()) {
+                IdPhotoStorage.resolveFile(context, entry.idProofPhotoPath)
+            } else null
+
+            if (photoFile != null) {
+                val bmp = IdPhotoStorage.decodeBitmapFromFile(photoFile, maxEdgePx = SLIP_PHOTO_MAX_EDGE, useRgb565 = true)
                 if (bmp != null) {
                     try {
                         drawBitmapFit(
                             canvas = canvas,
+                            paints = paints,
+                            srcRect = srcRect,
+                            dstRect = rect,
                             bitmap = bmp,
                             left = MARGIN + 14f,
                             top = y + 30f,
@@ -369,30 +465,28 @@ object PdfReportExporter {
                         bmp.recycle()
                     }
                 } else {
-                    canvas.drawText("Could not decode attached ID photo.", MARGIN + 14f, y + 54f, paint(10f, COLOR_MUTED, false))
+                    canvas.drawText("Could not decode attached ID photo.", MARGIN + 14f, y + 54f, paints.bodyMuted)
                 }
             } else {
                 canvas.drawText(
                     "No ID proof photo attached to this registration entry.",
                     MARGIN + 14f,
                     y + 54f,
-                    paint(10f, COLOR_MUTED, false)
+                    paints.bodyMuted
                 )
             }
 
-            // Signature Lines
             val sigLineY = PAGE_HEIGHT - 68f
-            val linePaint = strokePaint(COLOR_MUTED, 0.8f)
-            canvas.drawLine(MARGIN + 12f, sigLineY, MARGIN + 210f, sigLineY, linePaint)
-            canvas.drawText("Guest Signature", MARGIN + 12f, sigLineY + 14f, paint(8.5f, COLOR_MUTED, false))
+            canvas.drawLine(MARGIN + 12f, sigLineY, MARGIN + 210f, sigLineY, paints.strokeSigLine)
+            canvas.drawText("Guest Signature", MARGIN + 12f, sigLineY + 14f, paints.sigLabel)
 
-            canvas.drawLine(PAGE_WIDTH - MARGIN - 210f, sigLineY, PAGE_WIDTH - MARGIN - 12f, sigLineY, linePaint)
-            canvas.drawText("Host Signature (VKV's Priya Residency)", PAGE_WIDTH - MARGIN - 210f, sigLineY + 14f, paint(8.5f, COLOR_MUTED, false))
+            canvas.drawLine(PAGE_WIDTH - MARGIN - 210f, sigLineY, PAGE_WIDTH - MARGIN - 12f, sigLineY, paints.strokeSigLine)
+            canvas.drawText("Host Signature (VKV's Priya Residency)", PAGE_WIDTH - MARGIN - 210f, sigLineY + 14f, paints.sigLabel)
 
-            drawFooter(canvas, 1, generatedText)
+            drawFooter(canvas, paints, 1, generatedText)
             doc.finishPage(page)
 
-            FileOutputStream(destinationFile).use { out ->
+            BufferedOutputStream(FileOutputStream(destinationFile), IO_BUFFER_SIZE).use { out ->
                 doc.writeTo(out)
             }
             destinationFile
@@ -401,61 +495,76 @@ object PdfReportExporter {
         }
     }
 
-    private fun drawFullBanner(canvas: Canvas, title: String, subtitle: String) {
-        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 88f, fillPaint(COLOR_GREEN))
-        canvas.drawRect(0f, 84f, PAGE_WIDTH.toFloat(), 88f, fillPaint(COLOR_GOLD))
-        canvas.drawText("VKV'S PRIYA RESIDENCY", MARGIN, 28f, paint(9.5f, COLOR_CREAM, true))
-        canvas.drawText(title, MARGIN, 51f, paint(18f, Color.WHITE, true))
+    private fun drawFullBanner(canvas: Canvas, paints: PdfPaints, title: String, subtitle: String) {
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 88f, paints.fillGreen)
+        canvas.drawRect(0f, 84f, PAGE_WIDTH.toFloat(), 88f, paints.fillGold)
+        canvas.drawText("VKV'S PRIYA RESIDENCY", MARGIN, 28f, paints.bannerKicker)
+        canvas.drawText(title, MARGIN, 51f, paints.bannerTitle)
         canvas.drawText(
             "4 × 2BHK Furnished Apartments · Kizhakkambalam–Pattimattom Rd, Kochi 683562 · +91 8606863931",
             MARGIN,
             66f,
-            paint(7.6f, Color.parseColor("#DDE6DF"), false)
+            paints.bannerMeta
         )
-        canvas.drawText(subtitle, MARGIN, 78f, paint(7.4f, Color.parseColor("#C7D4CA"), false))
+        canvas.drawText(subtitle, MARGIN, 78f, paints.bannerSub)
     }
 
-    private fun drawMiniHeader(canvas: Canvas, text: String) {
-        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 40f, fillPaint(COLOR_GREEN))
-        canvas.drawRect(0f, 38f, PAGE_WIDTH.toFloat(), 40f, fillPaint(COLOR_GOLD))
-        canvas.drawText(text, MARGIN, 25f, paint(11f, Color.WHITE, true))
+    private fun drawMiniHeader(canvas: Canvas, paints: PdfPaints, text: String) {
+        canvas.drawRect(0f, 0f, PAGE_WIDTH.toFloat(), 40f, paints.fillGreen)
+        canvas.drawRect(0f, 38f, PAGE_WIDTH.toFloat(), 40f, paints.fillGold)
+        canvas.drawText(text, MARGIN, 25f, paints.miniHeader)
     }
 
-    private fun drawKpiStrip(canvas: Canvas, top: Float, summary: PdfRegisterSummary) {
+    private fun drawKpiStrip(
+        canvas: Canvas,
+        paints: PdfPaints,
+        rect: RectF,
+        top: Float,
+        summary: PdfRegisterSummary
+    ) {
         val gap = 8f
         val boxW = (CONTENT_WIDTH - gap * 3) / 4f
         val boxH = 46f
-        val items = listOf(
-            Triple("ENTRIES / PHOTOS", "${summary.totalEntries}  (${summary.attachedPhotoCount} photo${if (summary.attachedPhotoCount == 1) "" else "s"})", COLOR_GREEN),
-            Triple("TOTAL GUESTS", "${summary.totalGuests} guests", COLOR_GREEN),
-            Triple("COLLECTED", Formatters.formatInr(summary.totalCollected), COLOR_GREEN),
-            Triple("BALANCE DUE", Formatters.formatInr(summary.totalBalance), if (summary.totalBalance > 0) COLOR_WARN else COLOR_GREEN)
+
+        val labels = arrayOf("ENTRIES / PHOTOS", "TOTAL GUESTS", "COLLECTED", "BALANCE DUE")
+        val values = arrayOf(
+            "${summary.totalEntries}  (${summary.attachedPhotoCount} photo${if (summary.attachedPhotoCount == 1) "" else "s"})",
+            "${summary.totalGuests} guests",
+            Formatters.formatInr(summary.totalCollected),
+            Formatters.formatInr(summary.totalBalance)
         )
-        items.forEachIndexed { idx, (label, value, valueColor) ->
+        for (idx in 0..3) {
             val left = MARGIN + idx * (boxW + gap)
-            val rect = RectF(left, top, left + boxW, top + boxH)
-            canvas.drawRoundRect(rect, 6f, 6f, fillPaint(COLOR_SAGE))
-            canvas.drawRoundRect(rect, 6f, 6f, strokePaint(COLOR_BORDER, 0.7f))
-            drawKpiBoxText(canvas, left + 10f, top + 16f, label, value, valueColor)
+            rect.set(left, top, left + boxW, top + boxH)
+            canvas.drawRoundRect(rect, 6f, 6f, paints.fillSage)
+            canvas.drawRoundRect(rect, 6f, 6f, paints.strokeBorderMed)
+            val valPaint = if (idx == 3 && summary.totalBalance > 0) paints.kpiWarn else paints.kpiGreen
+            drawKpiBoxText(canvas, paints, left + 10f, top + 16f, labels[idx], values[idx], valPaint)
         }
     }
 
-    private fun drawKpiBoxText(canvas: Canvas, x: Float, y: Float, label: String, value: String, valueColor: Int) {
-        canvas.drawText(label, x, y, paint(6.6f, COLOR_MUTED, true))
-        canvas.drawText(PdfFormatUtils.ellipsize(value, 22), x, y + 18f, paint(11.5f, valueColor, true))
+    private fun drawKpiBoxText(canvas: Canvas, paints: PdfPaints, x: Float, y: Float, label: String, value: String, valuePaint: Paint) {
+        canvas.drawText(label, x, y, paints.kpiLabel)
+        canvas.drawText(PdfFormatUtils.ellipsize(value, 22), x, y + 18f, valuePaint)
     }
 
-    private fun drawTableHeader(canvas: Canvas, y: Float, colX: FloatArray, height: Float) {
-        canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + height, fillPaint(COLOR_GREEN))
-        val headers = listOf("Unit", "Guest & Phone", "Stay Dates", "Guests / Source", "ID Proof", "Rent / Paid", "Status")
-        val p = paint(7.4f, Color.WHITE, true)
-        headers.forEachIndexed { i, title ->
-            canvas.drawText(title, colX[i] + 4f, y + 14.5f, p)
+    private fun drawTableHeader(
+        canvas: Canvas,
+        paints: PdfPaints,
+        y: Float,
+        colX: FloatArray,
+        height: Float,
+        headers: Array<String>
+    ) {
+        canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + height, paints.fillGreen)
+        for (i in headers.indices) {
+            canvas.drawText(headers[i], colX[i] + 4f, y + 14.5f, paints.tableHeader)
         }
     }
 
     private fun drawTableRow(
         canvas: Canvas,
+        paints: PdfPaints,
         y: Float,
         height: Float,
         colX: FloatArray,
@@ -463,95 +572,98 @@ object PdfReportExporter {
         striped: Boolean
     ) {
         if (striped) {
-            canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + height, fillPaint(COLOR_STRIPE))
+            canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + height, paints.fillStripe)
         }
-        canvas.drawLine(MARGIN, y + height, PAGE_WIDTH - MARGIN, y + height, strokePaint(COLOR_BORDER, 0.5f))
+        canvas.drawLine(MARGIN, y + height, PAGE_WIDTH - MARGIN, y + height, paints.strokeBorderThin)
 
-        val primary = paint(7.4f, COLOR_TEXT, true)
-        val secondary = paint(6.6f, COLOR_MUTED, false)
         val line1 = y + 13f
         val line2 = y + 24f
 
-        canvas.drawText(entry.unitCode, colX[0] + 4f, line1 + 4f, paint(8.2f, COLOR_GREEN, true))
+        canvas.drawText(entry.unitCode, colX[0] + 4f, line1 + 4f, paints.unitBold)
 
-        canvas.drawText(PdfFormatUtils.ellipsize(entry.guestName, 24), colX[1] + 4f, line1, primary)
+        canvas.drawText(PdfFormatUtils.ellipsize(entry.guestName, 24), colX[1] + 4f, line1, paints.rowPrimary)
         val phoneCity = listOf(entry.phone, entry.homeCity).filter { it.isNotBlank() }.joinToString(" · ")
-        canvas.drawText(PdfFormatUtils.ellipsize(phoneCity.ifBlank { "—" }, 26), colX[1] + 4f, line2, secondary)
+        canvas.drawText(PdfFormatUtils.ellipsize(phoneCity.ifBlank { "—" }, 26), colX[1] + 4f, line2, paints.rowSecondary)
 
-        canvas.drawText(Formatters.formatDateRange(entry.checkInEpochDay, entry.checkOutEpochDay), colX[2] + 4f, line1, primary)
-        canvas.drawText("${entry.nights} night${if (entry.nights == 1L) "" else "s"} · ${entry.stayType}", colX[2] + 4f, line2, secondary)
+        canvas.drawText(Formatters.formatDateRange(entry.checkInEpochDay, entry.checkOutEpochDay), colX[2] + 4f, line1, paints.rowPrimary)
+        canvas.drawText("${entry.nights} night${if (entry.nights == 1L) "" else "s"} · ${entry.stayType}", colX[2] + 4f, line2, paints.rowSecondary)
 
-        canvas.drawText("${entry.guestCount} guest${if (entry.guestCount == 1) "" else "s"}", colX[3] + 4f, line1, primary)
-        canvas.drawText(PdfFormatUtils.ellipsize(entry.bookingSource, 16), colX[3] + 4f, line2, secondary)
+        canvas.drawText("${entry.guestCount} guest${if (entry.guestCount == 1) "" else "s"}", colX[3] + 4f, line1, paints.rowPrimary)
+        canvas.drawText(PdfFormatUtils.ellipsize(entry.bookingSource, 16), colX[3] + 4f, line2, paints.rowSecondary)
 
         val idLabel = if (entry.idProofPhotoPath.isNotBlank()) "${entry.idProofType} [IMG]" else entry.idProofType
-        canvas.drawText(PdfFormatUtils.ellipsize(idLabel, 18), colX[4] + 4f, line1, primary)
-        canvas.drawText(PdfFormatUtils.ellipsize(entry.maskedIdNumber.ifBlank { "—" }, 18), colX[4] + 4f, line2, secondary)
+        canvas.drawText(PdfFormatUtils.ellipsize(idLabel, 18), colX[4] + 4f, line1, paints.rowPrimary)
+        canvas.drawText(PdfFormatUtils.ellipsize(entry.maskedIdNumber.ifBlank { "—" }, 18), colX[4] + 4f, line2, paints.rowSecondary)
 
         val rentText = if (entry.totalAmount > 0) Formatters.formatInr(entry.totalAmount) else "—"
-        canvas.drawText(rentText, colX[5] + 4f, line1, primary)
-        val paidColor = if (entry.balanceDue > 0) COLOR_WARN else COLOR_GREEN
+        canvas.drawText(rentText, colX[5] + 4f, line1, paints.rowPrimary)
         canvas.drawText(
             "Pd ${Formatters.formatInr(entry.advancePaid)}",
             colX[5] + 4f,
             line2,
-            paint(6.5f, paidColor, false)
+            if (entry.balanceDue > 0) paints.rowPaidWarn else paints.rowPaidGreen
         )
 
-        canvas.drawText(PdfFormatUtils.ellipsize(entry.status, 11), colX[6] + 3f, line1, paint(6.6f, COLOR_TEXT, true))
-        canvas.drawText(PdfFormatUtils.ellipsize(entry.paymentStatus, 11), colX[6] + 3f, line2, secondary)
+        canvas.drawText(PdfFormatUtils.ellipsize(entry.status, 11), colX[6] + 3f, line1, paints.rowStatus)
+        canvas.drawText(PdfFormatUtils.ellipsize(entry.paymentStatus, 11), colX[6] + 3f, line2, paints.rowSecondary)
     }
 
-    private suspend fun drawPhotoAppendixCard(
-        context: Context,
+    private fun drawPhotoAppendixCard(
         canvas: Canvas,
+        paints: PdfPaints,
+        reusableRect: RectF,
+        reusableSrc: Rect,
         entry: RoomRegistration,
+        photoFile: File,
         left: Float,
         top: Float,
         width: Float,
         height: Float
     ) {
-        val rect = RectF(left, top, left + width, top + height)
-        canvas.drawRoundRect(rect, 8f, 8f, fillPaint(COLOR_CREAM))
-        canvas.drawRoundRect(rect, 8f, 8f, strokePaint(COLOR_BORDER, 0.8f))
+        reusableRect.set(left, top, left + width, top + height)
+        canvas.drawRoundRect(reusableRect, 8f, 8f, paints.fillCream)
+        canvas.drawRoundRect(reusableRect, 8f, 8f, paints.strokeBorderStrong)
 
         canvas.drawText(
             PdfFormatUtils.ellipsize("${entry.unitCode} · ${entry.guestName}", 32),
             left + 10f,
             top + 18f,
-            paint(9.2f, COLOR_GREEN, true)
+            paints.photoTitle
         )
         val sub = "${entry.idProofType}${if (entry.idProofNumber.isNotBlank()) " · ${entry.idProofNumber}" else ""} · ${Formatters.formatDateRange(entry.checkInEpochDay, entry.checkOutEpochDay)}"
         canvas.drawText(
             PdfFormatUtils.ellipsize(sub, 44),
             left + 10f,
             top + 31f,
-            paint(6.9f, COLOR_MUTED, false)
+            paints.photoSub
         )
 
         val imgTop = top + 40f
         val imgH = height - 50f
         val imgW = width - 20f
-        val bmp = IdPhotoStorage.decodeBitmap(context, entry.idProofPhotoPath, maxEdgePx = 1100)
+        val bmp = IdPhotoStorage.decodeBitmapFromFile(photoFile, maxEdgePx = APPENDIX_PHOTO_MAX_EDGE, useRgb565 = true)
         if (bmp != null) {
             try {
-                drawBitmapFit(canvas, bmp, left + 10f, imgTop, imgW, imgH)
+                drawBitmapFit(canvas, paints, reusableSrc, reusableRect, bmp, left + 10f, imgTop, imgW, imgH)
             } finally {
                 bmp.recycle()
             }
         } else {
-            canvas.drawText("Photo unavailable", left + 12f, imgTop + 24f, paint(8.5f, COLOR_MUTED, false))
+            canvas.drawText("Photo unavailable", left + 12f, imgTop + 24f, paints.bodyMuted)
         }
     }
 
-    private fun drawField(canvas: Canvas, x: Float, y: Float, label: String, value: String, maxWidth: Float) {
-        canvas.drawText(label.uppercase(), x, y, paint(6.6f, COLOR_MUTED, true))
+    private fun drawField(canvas: Canvas, paints: PdfPaints, x: Float, y: Float, label: String, value: String, maxWidth: Float) {
+        canvas.drawText(label.uppercase(), x, y, paints.fieldLabel)
         val approxChars = (maxWidth / 5.1f).toInt().coerceAtLeast(14)
-        canvas.drawText(PdfFormatUtils.ellipsize(value, approxChars), x, y + 14f, paint(9.6f, COLOR_TEXT, true))
+        canvas.drawText(PdfFormatUtils.ellipsize(value, approxChars), x, y + 14f, paints.fieldValue)
     }
 
     private fun drawBitmapFit(
         canvas: Canvas,
+        paints: PdfPaints,
+        srcRect: Rect,
+        dstRect: RectF,
         bitmap: Bitmap,
         left: Float,
         top: Float,
@@ -559,34 +671,16 @@ object PdfReportExporter {
         height: Float
     ) {
         val fit = PdfFormatUtils.fitAspectRect(bitmap.width, bitmap.height, left, top, width, height)
-        val src = Rect(0, 0, bitmap.width, bitmap.height)
-        val dst = RectF(fit[0], fit[1], fit[2], fit[3])
-        canvas.drawBitmap(bitmap, src, dst, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        srcRect.set(0, 0, bitmap.width, bitmap.height)
+        dstRect.set(fit[0], fit[1], fit[2], fit[3])
+        canvas.drawBitmap(bitmap, srcRect, dstRect, paints.bitmapPaint)
     }
 
-    private fun drawFooter(canvas: Canvas, pageNumber: Int, generatedText: String) {
+    private fun drawFooter(canvas: Canvas, paints: PdfPaints, pageNumber: Int, generatedText: String) {
         val y = PAGE_HEIGHT - 20f
-        canvas.drawLine(MARGIN, y - 12f, PAGE_WIDTH - MARGIN, y - 12f, strokePaint(COLOR_BORDER, 0.5f))
-        canvas.drawText("VKV's Priya Residency · vkvspriyaresidency.in · Generated $generatedText", MARGIN, y, paint(6.8f, COLOR_MUTED, false))
+        canvas.drawLine(MARGIN, y - 12f, PAGE_WIDTH - MARGIN, y - 12f, paints.strokeBorderThin)
+        canvas.drawText("VKV's Priya Residency · vkvspriyaresidency.in · Generated $generatedText", MARGIN, y, paints.footerLeft)
         val pageLabel = "Page $pageNumber"
-        val p = paint(6.8f, COLOR_MUTED, true)
-        canvas.drawText(pageLabel, PAGE_WIDTH - MARGIN - p.measureText(pageLabel), y, p)
-    }
-
-    private fun paint(size: Float, color: Int, bold: Boolean): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = size
-        this.color = color
-        typeface = if (bold) Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) else Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-    }
-
-    private fun fillPaint(color: Int): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        this.color = color
-    }
-
-    private fun strokePaint(color: Int, width: Float): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = width
-        this.color = color
+        canvas.drawText(pageLabel, PAGE_WIDTH - MARGIN - paints.footerRight.measureText(pageLabel), y, paints.footerRight)
     }
 }

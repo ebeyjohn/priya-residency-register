@@ -32,11 +32,12 @@ object LocalExportHelper {
     suspend fun exportAndShareRegisterPdf(
         context: Context,
         entries: List<`in`.vkvspriyaresidency.register.data.RoomRegistration>,
-        filterLabel: String = "All Entries"
+        filterLabel: String = "All Entries",
+        includePhotos: Boolean = true
     ): File = withContext(Dispatchers.IO) {
         val cacheDir = File(context.cacheDir, "backups").apply { mkdirs() }
         val file = File(cacheDir, "vkv_register_${Formatters.fileTimestamp()}.pdf")
-        PdfReportExporter.generateRegisterPdf(context, entries, file, filterLabel)
+        PdfReportExporter.generateRegisterPdf(context, entries, file, filterLabel, includePhotos)
         withContext(Dispatchers.Main) {
             shareFile(context, file, "application/pdf", "Save / Share Room Register PDF")
         }

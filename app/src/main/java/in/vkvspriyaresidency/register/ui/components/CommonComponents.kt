@@ -59,17 +59,35 @@ fun StatusPill(label: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun UnitStatusChip(unitCode: String, occupied: Boolean, modifier: Modifier = Modifier) {
-    val bg = if (occupied) StatusWarnBg else StatusPaidBg
-    val dot = if (occupied) StatusWarnText else StatusPaidText
+fun UnitStatusChip(
+    unitCode: String,
+    occupied: Boolean,
+    selected: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val bg = when {
+        selected -> BrandGreen
+        occupied -> StatusWarnBg
+        else -> StatusPaidBg
+    }
+    val dot = when {
+        selected -> Color(0xFFFBF8F1)
+        occupied -> StatusWarnText
+        else -> StatusPaidText
+    }
+    val borderColor = when {
+        selected -> BrandGreen
+        occupied -> Color(0xFFEBD3A9)
+        else -> Color(0xFFC2DEC8)
+    }
     Surface(
         modifier = modifier,
         color = bg,
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (occupied) Color(0xFFEBD3A9) else Color(0xFFC2DEC8))
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {

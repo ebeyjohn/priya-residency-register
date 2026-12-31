@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.TableChart
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -56,7 +55,6 @@ import `in`.vkvspriyaresidency.register.ui.theme.BrandCream
 import `in`.vkvspriyaresidency.register.ui.theme.BrandGreen
 import `in`.vkvspriyaresidency.register.ui.theme.BrandMuted
 import `in`.vkvspriyaresidency.register.ui.theme.BrandSage
-import `in`.vkvspriyaresidency.register.ui.theme.StatusErrorText
 import `in`.vkvspriyaresidency.register.ui.theme.StatusWarnText
 import `in`.vkvspriyaresidency.register.util.Formatters
 
@@ -73,17 +71,16 @@ fun BackupScreen(
     onBackupNow: () -> Unit,
     onShareFullBackup: () -> Unit,
     onRestoreBackupUri: (Uri) -> Unit,
-    onExportPdf: () -> Unit,
+    onExportPdf: (includePhotos: Boolean) -> Unit,
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit,
     onExportDb: () -> Unit,
     onAddSamples: () -> Unit,
-    onClearAll: () -> Unit,
     onShowMessage: (String) -> Unit,
     contentPadding: PaddingValues
 ) {
     val context = LocalContext.current
-    var showClearDialog by remember { mutableStateOf(false) }
+    var includePhotosInPdf by remember { mutableStateOf(true) }
 
     val pickFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -355,15 +352,36 @@ fun BackupScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Restore from Backup (.zip / .json)")
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Include ID photos in PDF", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Turn off for instant table-only PDFs on large registers",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = BrandMuted
+                            )
+                        }
+                        Switch(
+                            checked = includePhotosInPdf,
+                            onCheckedChange = { includePhotosInPdf = it }
+                        )
+                    }
                     OutlinedButton(
-                        onClick = onExportPdf,
+                        onClick = { onExportPdf(includePhotosInPdf) },
                         enabled = !isBusy,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Icon(Icons.Outlined.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Export Register PDF (with ID Photos)")
+                        Text(
+                            if (includePhotosInPdf) "Export Register PDF (with ID Photos)"
+                            else "Export Register PDF (Table Only — Fast)"
+                        )
                     }
                     OutlinedButton(
                         onClick = onExportCsv,
@@ -400,43 +418,15 @@ fun BackupScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Testing & Maintenance", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onAddSamples,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text("Add Sample Data")
-                        }
-                        OutlinedButton(
-                            onClick = { showClearDialog = true },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text("Clear All", color = StatusErrorText)
-                        }
+                    OutlinedButton(
+                        onClick = onAddSamples,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text("Add Sample Data")
                     }
                 }
             }
         }
-    }
-
-    if (showClearDialog) {
-        AlertDialog(
-            onDismissRequest = { showClearDialog = false },
-            title = { Text("Clear all registrations?") },
-            text = { Text("This deletes all $entryCount local entries and $photoCount ID photos on this device. Share a backup first if needed.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    onClearAll()
-                    showClearDialog = false
-                }) {
-                    Text("Delete All", color = StatusErrorText, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearDialog = false }) { Text("Cancel") }
-            }
-        )
     }
 }

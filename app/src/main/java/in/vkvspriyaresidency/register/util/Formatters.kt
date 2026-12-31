@@ -12,8 +12,11 @@ object Formatters {
     private val shortDateFmt = DateTimeFormatter.ofPattern("dd MMM", Locale.ENGLISH)
     private val fileTimestampFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmm", Locale.ENGLISH)
     private val dateTimeFmt = DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a", Locale.ENGLISH)
-    private val inrFormat: NumberFormat = NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {
-        maximumFractionDigits = 0
+    private val inrFormatLocal: ThreadLocal<NumberFormat> = object : ThreadLocal<NumberFormat>() {
+        override fun initialValue(): NumberFormat =
+            NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {
+                maximumFractionDigits = 0
+            }
     }
 
     fun formatDate(epochDay: Long): String =
@@ -37,7 +40,7 @@ object Formatters {
             .atZone(ZoneId.systemDefault())
             .format(fileTimestampFmt)
 
-    fun formatInr(amount: Double): String = inrFormat.format(amount)
+    fun formatInr(amount: Double): String = inrFormatLocal.get()!!.format(amount)
 
     fun normalizePhoneForWhatsApp(rawPhone: String): String {
         val digits = rawPhone.filter { it.isDigit() }
