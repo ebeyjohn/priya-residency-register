@@ -78,4 +78,26 @@ class PdfFormatUtilsTest {
         assertTrue(lines.size in 2..3)
         assertTrue(lines.all { it.length <= 22 })
     }
+
+    @Test
+    fun billNumberAndPerNightRateCalculatedCleanly() {
+        val checkIn = LocalDate.of(2026, 12, 31).toEpochDay()
+        val daily = RoomRegistration(
+            id = 7L,
+            unitCode = "1A1",
+            guestName = "Arun Nair",
+            phone = "9847000001",
+            checkInEpochDay = checkIn,
+            checkOutEpochDay = checkIn + 3,
+            stayType = "Daily",
+            totalAmount = 7500.0,
+            advancePaid = 3000.0
+        )
+        assertEquals("VKV-2026-0007", PdfFormatUtils.computeBillNumber(daily))
+        assertEquals(2500.0, PdfFormatUtils.computePerNightRate(daily)!!, 0.001)
+
+        val monthly = daily.copy(id = 0L, stayType = "Monthly", totalAmount = 22000.0)
+        assertEquals("VKV-2026-0001", PdfFormatUtils.computeBillNumber(monthly))
+        org.junit.Assert.assertNull(PdfFormatUtils.computePerNightRate(monthly))
+    }
 }

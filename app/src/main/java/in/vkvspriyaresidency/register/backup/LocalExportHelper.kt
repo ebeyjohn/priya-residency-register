@@ -58,6 +58,46 @@ object LocalExportHelper {
         file
     }
 
+    suspend fun generateCustomerBillFile(
+        context: Context,
+        entry: `in`.vkvspriyaresidency.register.data.RoomRegistration
+    ): File = withContext(Dispatchers.IO) {
+        val cacheDir = File(context.cacheDir, "backups").apply { mkdirs() }
+        val slug = PdfFormatUtils.sanitizeFileSlug(entry.guestName)
+        val billNo = PdfFormatUtils.computeBillNumber(entry)
+        val file = File(cacheDir, "${billNo}_${entry.unitCode}_${slug}.pdf")
+        PdfReportExporter.generateCustomerBillPdf(entry, file)
+    }
+
+    suspend fun exportAndShareCustomerBillPdf(
+        context: Context,
+        entry: `in`.vkvspriyaresidency.register.data.RoomRegistration
+    ): File = withContext(Dispatchers.IO) {
+        val file = generateCustomerBillFile(context, entry)
+        withContext(Dispatchers.Main) {
+            shareFile(context, file, "application/pdf", "Share Customer Bill / Receipt")
+        }
+        file
+    }
+
+    suspend fun printCustomerBill(
+        activityContext: Context,
+        entry: `in`.vkvspriyaresidency.register.data.RoomRegistration
+    ): File = withContext(Dispatchers.IO) {
+        val file = generateCustomerBillFile(activityContext, entry)
+        val billNo = PdfFormatUtils.computeBillNumber(entry)
+        withContext(Dispatchers.Main) {
+            val printManager = activityContext.getSystemService(Context.PRINT_SERVICE) as android.print.PrintManager
+            val jobName = "$billNo - ${entry.guestName}"
+            val attributes = android.print.PrintAttributes.Builder()
+                .setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4)
+                .setColorMode(android.print.PrintAttributes.COLOR_MODE_COLOR)
+                .build()
+            printManager.print(jobName, PdfFilePrintAdapter(file, jobName), attributes)
+        }
+        file
+    }
+
     suspend fun exportAndShareCsv(context: Context, db: AppDatabase) = withContext(Dispatchers.IO) {
         val entries = db.registrationDao().getAllOnce()
         val csv = BackupSerializer.toCsv(entries)

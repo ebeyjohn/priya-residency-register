@@ -30,8 +30,12 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -50,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +63,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import `in`.vkvspriyaresidency.register.backup.LocalExportHelper
+import `in`.vkvspriyaresidency.register.backup.PdfFormatUtils
 import `in`.vkvspriyaresidency.register.data.AppConstants
 import `in`.vkvspriyaresidency.register.data.RoomRegistration
 import `in`.vkvspriyaresidency.register.ui.components.IdProofPhotoDialog
@@ -72,6 +79,7 @@ import `in`.vkvspriyaresidency.register.ui.theme.BrandSage
 import `in`.vkvspriyaresidency.register.ui.theme.StatusErrorText
 import `in`.vkvspriyaresidency.register.ui.theme.StatusWarnText
 import `in`.vkvspriyaresidency.register.util.Formatters
+import kotlinx.coroutines.launch
 
 private val STATUS_FILTER_OPTIONS = listOf("All", "Checked In", "Upcoming", "Checked Out", "Cancelled")
 
@@ -93,11 +101,15 @@ fun RegisterScreen(
     onDelete: (RoomRegistration) -> Unit,
     onExportPdf: () -> Unit,
     onExportGuestPdf: (RoomRegistration) -> Unit,
+    onShareCustomerBill: (RoomRegistration) -> Unit,
     contentPadding: PaddingValues
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var pendingDelete by remember { mutableStateOf<RoomRegistration?>(null) }
     var viewingPhotoEntry by remember { mutableStateOf<RoomRegistration?>(null) }
+    var billingEntry by remember { mutableStateOf<RoomRegistration?>(null) }
+    var printError by remember { mutableStateOf<String?>(null) }
 
     val activeToday = remember(allEntries) { allEntries.filter { it.isActiveToday() } }
     val occupiedUnits = remember(activeToday) { activeToday.map { it.unitCode }.toSet() }
@@ -316,6 +328,10 @@ fun RegisterScreen(
                     onDelete = { pendingDelete = entry },
                     onViewIdPhoto = { viewingPhotoEntry = entry },
                     onExportGuestPdf = { onExportGuestPdf(entry) },
+                    onPrintBill = {
+                        printError = null
+                        billingEntry = entry
+                    },
                     onCall = {
                         if (entry.phone.isNotBlank()) {
                             context.startActivity(
@@ -337,6 +353,117 @@ fun RegisterScreen(
                 )
             }
         }
+    }
+
+    billingEntry?.let { entry ->
+        val billNo = remember(entry.id, entry.checkInEpochDay) { PdfFormatUtils.computeBillNumber(entry) }
+        val isPaid = entry.totalAmount > 0.0 && entry.balanceDue <= 0.0
+        AlertDialog(
+            onDismissRequest = { billingEntry = null },
+            title = { Text("Customer Bill · $billNo") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${entry.guestName} · Unit ${entry.unitCode} (2BHK)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BrandGreen
+                    )
+                    Text(
+                        text = "${Formatters.formatDateRange(entry.checkInEpochDay, entry.checkOutEpochDay)} (${entry.nights}n · ${entry.guestCount} guest${if (entry.guestCount == 1) "" else "s"})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BrandMuted
+                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = BrandSage)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Total Rent", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    if (entry.totalAmount > 0.0) Formatters.formatInr(entry.totalAmount) else "—",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Paid (${entry.paymentMode})", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    Formatters.formatInr(entry.advancePaid),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                            HorizontalDivider(color = Color(0xFFCBD9CE))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    if (isPaid) "Status" else "Balance Due",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Text(
+                                    if (isPaid) "PAID IN FULL" else Formatters.formatInr(entry.balanceDue),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (isPaid) BrandGreen else StatusWarnText,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "ID proof number & photo are excluded from the customer bill for guest privacy.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BrandMuted
+                    )
+                    printError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.bodySmall, color = StatusErrorText)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    try {
+                                        LocalExportHelper.printCustomerBill(context, entry)
+                                        billingEntry = null
+                                    } catch (ex: Exception) {
+                                        printError = "Could not open print preview: ${ex.message}"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandGreen, contentColor = BrandCream)
+                        ) {
+                            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Print")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onShareCustomerBill(entry)
+                                billingEntry = null
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Share PDF")
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { billingEntry = null }) { Text("Close") }
+            }
+        )
     }
 
     viewingPhotoEntry?.let { entry ->
@@ -385,6 +512,7 @@ private fun RegistrationCard(
     onDelete: () -> Unit,
     onViewIdPhoto: () -> Unit,
     onExportGuestPdf: () -> Unit,
+    onPrintBill: () -> Unit,
     onCall: () -> Unit,
     onWhatsApp: () -> Unit
 ) {
@@ -552,6 +680,16 @@ private fun RegistrationCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                OutlinedButton(
+                    onClick = onPrintBill,
+                    shape = RoundedCornerShape(999.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Print Bill", style = MaterialTheme.typography.labelMedium)
+                }
                 OutlinedButton(
                     onClick = onExportGuestPdf,
                     shape = RoundedCornerShape(999.dp),

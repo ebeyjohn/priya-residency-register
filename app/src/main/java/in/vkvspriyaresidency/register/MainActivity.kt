@@ -185,6 +185,7 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
                 onDelete = vm::deleteEntry,
                 onExportPdf = { vm.exportRegisterPdf(useCurrentFilter = true, includePhotos = true) },
                 onExportGuestPdf = vm::exportGuestSlipPdf,
+                onShareCustomerBill = vm::shareCustomerBillPdf,
                 contentPadding = padding
             )
 

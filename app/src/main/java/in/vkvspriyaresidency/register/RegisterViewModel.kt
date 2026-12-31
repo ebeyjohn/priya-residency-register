@@ -343,6 +343,19 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun shareCustomerBillPdf(entry: RoomRegistration) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                LocalExportHelper.exportAndShareCustomerBillPdf(app, entry)
+            } catch (ex: Exception) {
+                _toast.tryEmit("Bill PDF failed: ${ex.message}")
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
     fun exportCsv() {
         viewModelScope.launch {
             try {
