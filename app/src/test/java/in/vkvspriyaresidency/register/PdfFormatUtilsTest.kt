@@ -81,23 +81,31 @@ class PdfFormatUtilsTest {
 
     @Test
     fun billNumberAndPerNightRateCalculatedCleanly() {
-        val checkIn = LocalDate.of(2026, 12, 31).toEpochDay()
+        val checkIn = LocalDate.of(2026, 12, 1).toEpochDay()
         val daily = RoomRegistration(
-            id = 7L,
-            unitCode = "1A1",
-            guestName = "Arun Nair",
-            phone = "9847000001",
+            id = 157L,
+            unitCode = "2A2",
+            guestName = "Nazeeb Riswan",
+            phone = "9292028494",
             checkInEpochDay = checkIn,
-            checkOutEpochDay = checkIn + 3,
+            checkOutEpochDay = checkIn + 4,
             stayType = "Daily",
-            totalAmount = 7500.0,
-            advancePaid = 3000.0
+            totalAmount = 11200.0,
+            advancePaid = 11200.0
         )
-        assertEquals("VKV-2026-0007", PdfFormatUtils.computeBillNumber(daily))
-        assertEquals(2500.0, PdfFormatUtils.computePerNightRate(daily)!!, 0.001)
+        assertEquals("#INV0157", PdfFormatUtils.computeBillNumber(daily))
+        assertEquals(2800.0, PdfFormatUtils.computePerNightRate(daily)!!, 0.001)
+        assertEquals("01/12/2026", PdfFormatUtils.formatInvoiceDate(daily.checkInEpochDay))
+        assertEquals("05/12/2026", PdfFormatUtils.formatInvoiceDate(daily.checkOutEpochDay))
+        assertEquals("Rs11,200.00", PdfFormatUtils.formatInvoiceCurrency(daily.totalAmount))
+        assertEquals("Rs2,800.00", PdfFormatUtils.formatInvoiceCurrency(2800.0))
+        assertEquals("Rs1,25,050.50", PdfFormatUtils.formatInvoiceCurrency(125050.5))
+        assertEquals("Eleven Thousand Two Hundred Rupees", PdfFormatUtils.amountInIndianWords(11200.0))
+        assertEquals("One Lakh Twenty Five Thousand Fifty Rupees and Fifty Paise", PdfFormatUtils.amountInIndianWords(125050.5))
+        assertEquals("+91 92920 28494", PdfFormatUtils.formatInvoicePhone("9292028494"))
 
         val monthly = daily.copy(id = 0L, stayType = "Monthly", totalAmount = 22000.0)
-        assertEquals("VKV-2026-0001", PdfFormatUtils.computeBillNumber(monthly))
+        assertEquals("#INV0001", PdfFormatUtils.computeBillNumber(monthly))
         org.junit.Assert.assertNull(PdfFormatUtils.computePerNightRate(monthly))
     }
 }

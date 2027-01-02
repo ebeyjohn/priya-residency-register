@@ -85,7 +85,9 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
     val filteredEntries by vm.filteredEntries.collectAsStateWithLifecycle()
     val searchQuery by vm.searchQuery.collectAsStateWithLifecycle()
     val statusFilter by vm.statusFilter.collectAsStateWithLifecycle()
-    val unitFilter by vm.unitFilter.collectAsStateWithLifecycle()
+    val sortOption by vm.sortOption.collectAsStateWithLifecycle()
+    val monthFilter by vm.monthFilter.collectAsStateWithLifecycle()
+    val availableMonths by vm.availableMonths.collectAsStateWithLifecycle()
     val backupState by vm.backupState.collectAsStateWithLifecycle()
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
     val photoCount = remember(allEntries) { allEntries.count { it.idProofPhotoPath.isNotBlank() } }
@@ -94,6 +96,7 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
 
     var currentTab by remember { mutableStateOf(AppTab.REGISTER) }
+    var selectedRoomsUnit by remember { mutableStateOf<String?>(null) }
     var showForm by remember { mutableStateOf(false) }
     var editingEntry by remember { mutableStateOf<RoomRegistration?>(null) }
     var defaultUnit by remember { mutableStateOf("1A1") }
@@ -130,7 +133,7 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
                 ExtendedFloatingActionButton(
                     onClick = {
                         editingEntry = null
-                        defaultUnit = unitFilter ?: "1A1"
+                        defaultUnit = if (currentTab == AppTab.ROOMS) selectedRoomsUnit ?: "1A1" else "1A1"
                         showForm = true
                     },
                     containerColor = BrandGreen,
@@ -147,6 +150,9 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
                     NavigationBarItem(
                         selected = selected,
                         onClick = {
+                            if (currentTab == tab && tab == AppTab.ROOMS) {
+                                selectedRoomsUnit = null
+                            }
                             currentTab = tab
                             if (tab == AppTab.BACKUP) vm.refreshBackupState()
                         },
@@ -170,11 +176,13 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
                 filteredEntries = filteredEntries,
                 searchQuery = searchQuery,
                 statusFilter = statusFilter,
-                unitFilter = unitFilter,
+                sortOption = sortOption,
+                selectedMonth = monthFilter,
+                availableMonths = availableMonths,
                 onSearchChange = vm::setSearchQuery,
                 onFilterChange = vm::setStatusFilter,
-                onToggleUnitFilter = vm::toggleUnitFilter,
-                onClearUnitFilter = vm::clearUnitFilter,
+                onSortChange = vm::setSortOption,
+                onMonthChange = vm::setMonthFilter,
                 onEditEntry = { entry ->
                     editingEntry = entry
                     defaultUnit = entry.unitCode
@@ -191,6 +199,9 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
 
             AppTab.ROOMS -> RoomsOverviewScreen(
                 allEntries = allEntries,
+                availableMonths = availableMonths,
+                selectedUnit = selectedRoomsUnit,
+                onSelectUnit = { selectedRoomsUnit = it },
                 onAddForUnit = { unit ->
                     editingEntry = null
                     defaultUnit = unit
@@ -201,6 +212,12 @@ private fun PriyaRegisterRoot(vm: RegisterViewModel = viewModel()) {
                     defaultUnit = entry.unitCode
                     showForm = true
                 },
+                onCheckOut = vm::markCheckedOut,
+                onMarkPaid = vm::markPaid,
+                onDelete = vm::deleteEntry,
+                onExportUnitPdf = vm::exportUnitPdf,
+                onExportGuestPdf = vm::exportGuestSlipPdf,
+                onShareCustomerBill = vm::shareCustomerBillPdf,
                 contentPadding = padding
             )
 

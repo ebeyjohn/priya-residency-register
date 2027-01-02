@@ -60,35 +60,38 @@ object LocalExportHelper {
 
     suspend fun generateCustomerBillFile(
         context: Context,
-        entry: `in`.vkvspriyaresidency.register.data.RoomRegistration
+        entry: `in`.vkvspriyaresidency.register.data.RoomRegistration,
+        options: CustomerInvoiceOptions = CustomerInvoiceOptions()
     ): File = withContext(Dispatchers.IO) {
         val cacheDir = File(context.cacheDir, "backups").apply { mkdirs() }
         val slug = PdfFormatUtils.sanitizeFileSlug(entry.guestName)
-        val billNo = PdfFormatUtils.computeBillNumber(entry)
-        val file = File(cacheDir, "${billNo}_${entry.unitCode}_${slug}.pdf")
-        PdfReportExporter.generateCustomerBillPdf(entry, file)
+        val invNo = PdfFormatUtils.computeBillNumber(entry).removePrefix("#")
+        val file = File(cacheDir, "${invNo}_Invoice_${entry.unitCode}_${slug}.pdf")
+        PdfReportExporter.generateCustomerBillPdf(context, entry, file, options)
     }
 
     suspend fun exportAndShareCustomerBillPdf(
         context: Context,
-        entry: `in`.vkvspriyaresidency.register.data.RoomRegistration
+        entry: `in`.vkvspriyaresidency.register.data.RoomRegistration,
+        options: CustomerInvoiceOptions = CustomerInvoiceOptions()
     ): File = withContext(Dispatchers.IO) {
-        val file = generateCustomerBillFile(context, entry)
+        val file = generateCustomerBillFile(context, entry, options)
         withContext(Dispatchers.Main) {
-            shareFile(context, file, "application/pdf", "Share Customer Bill / Receipt")
+            shareFile(context, file, "application/pdf", "Share Customer Invoice PDF")
         }
         file
     }
 
     suspend fun printCustomerBill(
         activityContext: Context,
-        entry: `in`.vkvspriyaresidency.register.data.RoomRegistration
+        entry: `in`.vkvspriyaresidency.register.data.RoomRegistration,
+        options: CustomerInvoiceOptions = CustomerInvoiceOptions()
     ): File = withContext(Dispatchers.IO) {
-        val file = generateCustomerBillFile(activityContext, entry)
-        val billNo = PdfFormatUtils.computeBillNumber(entry)
+        val file = generateCustomerBillFile(activityContext, entry, options)
+        val invNo = PdfFormatUtils.computeBillNumber(entry)
         withContext(Dispatchers.Main) {
             val printManager = activityContext.getSystemService(Context.PRINT_SERVICE) as android.print.PrintManager
-            val jobName = "$billNo - ${entry.guestName}"
+            val jobName = "$invNo - ${entry.guestName}"
             val attributes = android.print.PrintAttributes.Builder()
                 .setMediaSize(android.print.PrintAttributes.MediaSize.ISO_A4)
                 .setColorMode(android.print.PrintAttributes.COLOR_MODE_COLOR)

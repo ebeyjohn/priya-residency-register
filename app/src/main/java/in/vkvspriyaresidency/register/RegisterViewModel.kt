@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import `in`.vkvspriyaresidency.register.backup.BackupArchiveManager
 import `in`.vkvspriyaresidency.register.backup.BackupScheduler
+import `in`.vkvspriyaresidency.register.backup.CustomerInvoiceOptions
 import `in`.vkvspriyaresidency.register.backup.LocalExportHelper
 import `in`.vkvspriyaresidency.register.data.BackupStatusState
 import `in`.vkvspriyaresidency.register.data.RoomRegistration
@@ -19,10 +20,53 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+enum class SortOption(val label: String) {
+    CHECK_IN_DESC("Newest Date"),
+    CHECK_IN_ASC("Oldest Date"),
+    RECENTLY_ADDED("Recently Added"),
+    NAME_ASC("Name (A–Z)"),
+    AMOUNT_DESC("Amount (High–Low)")
+}
+
+fun List<RoomRegistration>.applySortAndMonth(
+    sortOption: SortOption,
+    monthFilter: YearMonth?
+): List<RoomRegistration> {
+    val byMonth = if (monthFilter == null) {
+        this
+    } else {
+        filter { entry ->
+            val d = LocalDate.ofEpochDay(entry.checkInEpochDay)
+            d.year == monthFilter.year && d.monthValue == monthFilter.monthValue
+        }
+    }
+    return when (sortOption) {
+        SortOption.CHECK_IN_DESC -> byMonth.sortedWith(
+            compareByDescending<RoomRegistration> { it.checkInEpochDay }.thenByDescending { it.id }
+        )
+        SortOption.CHECK_IN_ASC -> byMonth.sortedWith(
+            compareBy<RoomRegistration> { it.checkInEpochDay }.thenBy { it.id }
+        )
+        SortOption.RECENTLY_ADDED -> byMonth.sortedByDescending { it.createdAtMillis }
+        SortOption.NAME_ASC -> byMonth.sortedBy { it.guestName.lowercase(Locale.ENGLISH) }
+        SortOption.AMOUNT_DESC -> byMonth.sortedWith(
+            compareByDescending<RoomRegistration> { it.totalAmount }.thenByDescending { it.checkInEpochDay }
+        )
+    }
+}
+
+private val monthLabelFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
+
+fun formatYearMonth(ym: YearMonth?): String = ym?.format(monthLabelFormatter) ?: "All Months"
 
 class RegisterViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as PriyaRegisterApp
@@ -38,8 +82,11 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
     private val _statusFilter = MutableStateFlow("All")
     val statusFilter: StateFlow<String> = _statusFilter.asStateFlow()
 
-    private val _unitFilter = MutableStateFlow<String?>(null)
-    val unitFilter: StateFlow<String?> = _unitFilter.asStateFlow()
+    private val _monthFilter = MutableStateFlow<YearMonth?>(null)
+    val monthFilter: StateFlow<YearMonth?> = _monthFilter.asStateFlow()
+
+    private val _sortOption = MutableStateFlow(SortOption.CHECK_IN_DESC)
+    val sortOption: StateFlow<SortOption> = _sortOption.asStateFlow()
 
     private val _backupState = MutableStateFlow(prefs.load())
     val backupState: StateFlow<BackupStatusState> = _backupState.asStateFlow()
@@ -50,12 +97,23 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
     private val _toast = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val toast = _toast.asSharedFlow()
 
+    val availableMonths: StateFlow<List<YearMonth>> = allEntries
+        .map { entries ->
+            val set = LinkedHashSet<YearMonth>()
+            set.add(YearMonth.now())
+            entries.forEach { e ->
+                val d = LocalDate.ofEpochDay(e.checkInEpochDay)
+                set.add(YearMonth.of(d.year, d.monthValue))
+            }
+            set.sortedDescending()
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf(YearMonth.now()))
+
     val filteredEntries: StateFlow<List<RoomRegistration>> = combine(
-        allEntries, _searchQuery, _statusFilter, _unitFilter
-    ) { entries, query, filter, unit ->
+        allEntries, _searchQuery, _statusFilter, _monthFilter, _sortOption
+    ) { entries, query, filter, month, sort ->
         val q = query.trim().lowercase()
         entries.filter { e ->
-            val matchesUnit = unit == null || e.unitCode == unit
             val matchesFilter = filter == "All" || e.status == filter
             val matchesQuery = q.isEmpty() ||
                 e.guestName.lowercase().contains(q) ||
@@ -65,8 +123,8 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                 e.idProofNumber.lowercase().contains(q) ||
                 e.homeCity.lowercase().contains(q) ||
                 e.vehicleNumber.lowercase().contains(q)
-            matchesUnit && matchesFilter && matchesQuery
-        }
+            matchesFilter && matchesQuery
+        }.applySortAndMonth(sortOption = sort, monthFilter = month)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun setSearchQuery(q: String) {
@@ -77,12 +135,12 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
         _statusFilter.value = filter
     }
 
-    fun toggleUnitFilter(unitCode: String) {
-        _unitFilter.value = if (_unitFilter.value == unitCode) null else unitCode
+    fun setMonthFilter(month: YearMonth?) {
+        _monthFilter.value = month
     }
 
-    fun clearUnitFilter() {
-        _unitFilter.value = null
+    fun setSortOption(option: SortOption) {
+        _sortOption.value = option
     }
 
     fun refreshBackupState() {
@@ -200,16 +258,16 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                     guestName = "Divya Varma",
                     phone = "9745001122",
                     guestCount = 3,
-                    checkInEpochDay = today - 8,
-                    checkOutEpochDay = today - 6,
+                    checkInEpochDay = today - 35,
+                    checkOutEpochDay = today - 31,
                     stayType = "Daily",
                     bookingSource = "MakeMyTrip",
                     idProofType = "Passport",
                     idProofNumber = "Z4829103",
                     homeCity = "Chennai",
                     purposeOfVisit = "Family Function",
-                    totalAmount = 5200.0,
-                    advancePaid = 5200.0,
+                    totalAmount = 11200.0,
+                    advancePaid = 11200.0,
                     paymentMode = "Online Portal",
                     status = "Checked Out"
                 )
@@ -312,16 +370,30 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
                 val entries = if (useCurrentFilter) filteredEntries.value else allEntries.value
                 val filterLabel = if (useCurrentFilter) {
                     val parts = buildList {
-                        unitFilter.value?.let { add("Unit $it") }
+                        _monthFilter.value?.let { add(formatYearMonth(it)) }
                         if (statusFilter.value != "All") add(statusFilter.value)
                         val q = searchQuery.value.trim()
                         if (q.isNotEmpty()) add("\"$q\"")
+                        if (_sortOption.value != SortOption.CHECK_IN_DESC) add(_sortOption.value.label)
                     }
                     if (parts.isEmpty()) "All Entries" else parts.joinToString(" · ")
                 } else {
                     "All Entries"
                 }
                 LocalExportHelper.exportAndShareRegisterPdf(app, entries, filterLabel, includePhotos)
+            } catch (ex: Exception) {
+                _toast.tryEmit("PDF export failed: ${ex.message}")
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun exportUnitPdf(unitCode: String, entries: List<RoomRegistration>, label: String = "Apartment $unitCode") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                LocalExportHelper.exportAndShareRegisterPdf(app, entries, label, includePhotos = true)
             } catch (ex: Exception) {
                 _toast.tryEmit("PDF export failed: ${ex.message}")
             } finally {
@@ -343,13 +415,13 @@ class RegisterViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun shareCustomerBillPdf(entry: RoomRegistration) {
+    fun shareCustomerBillPdf(entry: RoomRegistration, options: CustomerInvoiceOptions = CustomerInvoiceOptions()) {
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                LocalExportHelper.exportAndShareCustomerBillPdf(app, entry)
+                LocalExportHelper.exportAndShareCustomerBillPdf(app, entry, options)
             } catch (ex: Exception) {
-                _toast.tryEmit("Bill PDF failed: ${ex.message}")
+                _toast.tryEmit("Invoice PDF failed: ${ex.message}")
             } finally {
                 _isBusy.value = false
             }

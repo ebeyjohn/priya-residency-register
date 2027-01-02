@@ -30,6 +30,11 @@ data class PdfRegisterSummary(
     val attachedPhotoCount: Int
 )
 
+data class CustomerInvoiceOptions(
+    val billToSubtitle: String = "",
+    val poNumber: String = ""
+)
+
 /**
  * Pure JVM helpers used by [PdfReportExporter] and covered by unit tests.
  */
@@ -53,11 +58,121 @@ object PdfFormatUtils {
         return if (cleaned.isEmpty()) "guest" else cleaned.take(maxLen).trimEnd('_')
     }
 
-    /** Formats a deterministic customer bill number like `VKV-2026-0007`. */
+    /** Formats a deterministic customer invoice number matching template `#INV0157`. */
     fun computeBillNumber(entry: RoomRegistration): String {
-        val year = java.time.LocalDate.ofEpochDay(entry.checkInEpochDay).year
         val seq = entry.id.coerceAtLeast(1L).toString().padStart(4, '0')
-        return "VKV-$year-$seq"
+        return "#INV$seq"
+    }
+
+    /** Formats a date as `dd/MM/yyyy` matching the attached invoice template. */
+    fun formatInvoiceDate(epochDay: Long): String {
+        val d = java.time.LocalDate.ofEpochDay(epochDay)
+        val day = d.dayOfMonth.toString().padStart(2, '0')
+        val month = d.monthValue.toString().padStart(2, '0')
+        return "$day/$month/${d.year}"
+    }
+
+    /** Formats currency as `Rs11,200.00` (Indian digit grouping, 2 decimal places) matching template. */
+    fun formatInvoiceCurrency(amount: Double): String {
+        val negative = amount < 0.0
+        val absVal = kotlin.math.abs(amount)
+        val totalPaise = kotlin.math.round(absVal * 100.0).toLong()
+        val rupees = totalPaise / 100L
+        val paise = (totalPaise % 100L).toString().padStart(2, '0')
+        val grouped = formatIndianGrouping(rupees)
+        return "${if (negative) "-" else ""}Rs$grouped.$paise"
+    }
+
+    private fun formatIndianGrouping(value: Long): String {
+        val s = value.toString()
+        if (s.length <= 3) return s
+        val lastThree = s.takeLast(3)
+        val rest = s.dropLast(3)
+        val sb = StringBuilder()
+        var i = rest.length
+        while (i > 2) {
+            if (sb.isNotEmpty()) sb.insert(0, ',')
+            sb.insert(0, rest.substring(i - 2, i))
+            i -= 2
+        }
+        if (i > 0) {
+            if (sb.isNotEmpty()) sb.insert(0, ',')
+            sb.insert(0, rest.substring(0, i))
+        }
+        sb.append(',').append(lastThree)
+        return sb.toString()
+    }
+
+    /** Converts a Rupee amount into Indian English words, e.g. `Eleven Thousand Two Hundred Rupees`. */
+    fun amountInIndianWords(amount: Double): String {
+        if (amount <= 0.0) return "Zero Rupees"
+        val totalPaise = kotlin.math.round(amount * 100.0).toLong()
+        val rupees = totalPaise / 100L
+        val paise = (totalPaise % 100L).toInt()
+        val rupeeWords = if (rupees == 0L) "Zero" else numberToIndianWords(rupees)
+        return if (paise > 0) {
+            "$rupeeWords Rupees and ${numberToIndianWords(paise.toLong())} Paise"
+        } else {
+            "$rupeeWords Rupees"
+        }
+    }
+
+    private val ONES = arrayOf(
+        "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+        "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
+        "Seventeen", "Eighteen", "Nineteen"
+    )
+    private val TENS = arrayOf(
+        "", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"
+    )
+
+    private fun twoDigitWords(n: Int): String = when {
+        n < 20 -> ONES[n]
+        n % 10 == 0 -> TENS[n / 10]
+        else -> "${TENS[n / 10]} ${ONES[n % 10]}"
+    }
+
+    private fun numberToIndianWords(num: Long): String {
+        if (num == 0L) return "Zero"
+        var n = num
+        val parts = ArrayList<String>()
+
+        val crores = n / 10_000_000L
+        if (crores > 0) {
+            parts.add("${numberToIndianWords(crores)} Crore")
+            n %= 10_000_000L
+        }
+        val lakhs = (n / 100_000L).toInt()
+        if (lakhs > 0) {
+            parts.add("${twoDigitWords(lakhs)} Lakh")
+            n %= 100_000L
+        }
+        val thousands = (n / 1_000L).toInt()
+        if (thousands > 0) {
+            parts.add("${twoDigitWords(thousands)} Thousand")
+            n %= 1_000L
+        }
+        val hundreds = (n / 100L).toInt()
+        if (hundreds > 0) {
+            parts.add("${ONES[hundreds]} Hundred")
+            n %= 100L
+        }
+        if (n > 0) {
+            parts.add(twoDigitWords(n.toInt()))
+        }
+        return parts.joinToString(" ")
+    }
+
+    /** Formats a 10-digit Indian phone number as `+91 98470 12345` when appropriate. */
+    fun formatInvoicePhone(rawPhone: String): String {
+        val trimmed = rawPhone.trim()
+        if (trimmed.isEmpty()) return ""
+        val digits = trimmed.filter { it.isDigit() }
+        return when {
+            digits.length == 10 -> "+91 ${digits.substring(0, 5)} ${digits.substring(5)}"
+            digits.length == 12 && digits.startsWith("91") -> "+91 ${digits.substring(2, 7)} ${digits.substring(7)}"
+            else -> trimmed
+        }
     }
 
     /** Returns implied per-night rate for Daily stays when total amount and nights are positive. */
@@ -511,19 +626,88 @@ object PdfReportExporter {
     }
 
     /**
-     * Generates a clean, customer-ready Accommodation Bill / Receipt PDF (no ID number or ID photo).
+     * Generates a customer-ready A4 Invoice PDF matching the attached `INV0157_Invoice` template:
+     * - Minimalist white layout with light gray `#F2F2F2` table header bar
+     * - `INVOICE` header, `#INVxxxx`, `PO Number:`, `Date: dd/MM/yyyy`, `Due Date dd/MM/yyyy`
+     * - Centered faded circular `VKV's Priya Residency` stamp watermark behind lower section
+     * - Exact HDFC `Payment Info`, `Total in words`, `Terms & Conditions`, and signatory line
      */
     suspend fun generateCustomerBillPdf(
+        context: Context,
         entry: RoomRegistration,
-        destinationFile: File
+        destinationFile: File,
+        options: CustomerInvoiceOptions = CustomerInvoiceOptions()
     ): File = withContext(Dispatchers.IO) {
         destinationFile.parentFile?.mkdirs()
-        val paints = PdfPaints()
         val doc = PdfDocument()
-        val generatedText = Formatters.formatDateTime(System.currentTimeMillis())
-        val billDate = Formatters.formatDate(java.time.LocalDate.now().toEpochDay())
-        val billNo = PdfFormatUtils.computeBillNumber(entry)
-        val rect = RectF()
+        val regular = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        val bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+
+        val darkText = Color.parseColor("#2E2E2E")
+        val mutedText = Color.parseColor("#5C5C5C")
+        val subText = Color.parseColor("#757575")
+        val tableHeaderBg = Color.parseColor("#F1F1F1")
+        val dividerColor = Color.parseColor("#DCDCDC")
+
+        fun txt(size: Float, color: Int, tf: Typeface) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size
+            this.color = color
+            typeface = tf
+        }
+
+        val pBrand = txt(16.5f, darkText, bold)
+        val pAddr = txt(9.5f, mutedText, regular)
+        val pInvoiceTitle = txt(22f, darkText, bold)
+        val pInvoiceMeta = txt(10.5f, mutedText, regular)
+        val pBillToHead = txt(11.5f, darkText, bold)
+        val pBillToBody = txt(10.5f, mutedText, regular)
+        val pTh = txt(10.2f, darkText, bold)
+        val pTd = txt(10.5f, darkText, regular)
+        val pTdSub = txt(9.0f, subText, regular)
+        val pBoldLabel = txt(10.5f, darkText, bold)
+        val pBody = txt(10.2f, mutedText, regular)
+        val pSignTitle = txt(10.2f, darkText, bold)
+        val pSignDate = txt(9.8f, mutedText, regular)
+
+        val pHeaderFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = tableHeaderBg
+        }
+        val pDivider = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.8f
+            color = dividerColor
+        }
+        val pSigLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.9f
+            color = Color.parseColor("#444444")
+        }
+
+        val leftX = 36f
+        val rightX = PAGE_WIDTH - 36f
+
+        val invoiceNo = PdfFormatUtils.computeBillNumber(entry)
+        val invDateStr = PdfFormatUtils.formatInvoiceDate(entry.checkOutEpochDay)
+        val dueDateStr = invDateStr
+        val checkInStr = PdfFormatUtils.formatInvoiceDate(entry.checkInEpochDay)
+        val checkOutStr = PdfFormatUtils.formatInvoiceDate(entry.checkOutEpochDay)
+        val phoneFormatted = PdfFormatUtils.formatInvoicePhone(entry.phone)
+
+        val isDaily = entry.stayType == "Daily"
+        val qtyNum = if (isDaily) entry.nights else 1L
+        val unitLabel = when (entry.stayType) {
+            "Daily" -> "Days"
+            "Weekly" -> "Weeks"
+            "Monthly" -> "Months"
+            else -> entry.stayType
+        }
+        val totalAmount = entry.totalAmount.coerceAtLeast(0.0)
+        val unitCost = if (qtyNum > 0L) totalAmount / qtyNum.toDouble() else totalAmount
+
+        val unitCostStr = PdfFormatUtils.formatInvoiceCurrency(unitCost)
+        val totalStr = PdfFormatUtils.formatInvoiceCurrency(totalAmount)
+        val wordsText = PdfFormatUtils.amountInIndianWords(totalAmount)
 
         try {
             val info = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
@@ -531,174 +715,221 @@ object PdfReportExporter {
             val canvas = page.canvas
             canvas.drawColor(Color.WHITE)
 
-            drawFullBanner(
-                canvas = canvas,
-                paints = paints,
-                title = "Accommodation Bill / Receipt",
-                subtitle = "Bill No: $billNo  ·  Date: $billDate"
-            )
-
-            var y = 108f
-            val halfW = (CONTENT_WIDTH - 12f) / 2f
-
-            // Left Card: Billed To
-            rect.set(MARGIN, y, MARGIN + halfW, y + 114f)
-            canvas.drawRoundRect(rect, 8f, 8f, paints.fillCream)
-            canvas.drawRoundRect(rect, 8f, 8f, paints.strokeBorderStrong)
-            canvas.drawText("BILLED TO", MARGIN + 14f, y + 20f, paints.sectionGold)
-            drawField(canvas, paints, MARGIN + 14f, y + 38f, "Guest Name", entry.guestName, halfW - 24f)
-            drawField(
-                canvas,
-                paints,
-                MARGIN + 14f,
-                y + 68f,
-                "Phone",
-                entry.phone.ifBlank { "—" },
-                halfW - 24f
-            )
-            val cityVehicle = listOf(entry.homeCity, entry.vehicleNumber)
-                .filter { it.isNotBlank() }
-                .joinToString(" · ")
-                .ifBlank { "—" }
-            drawField(canvas, paints, MARGIN + 14f, y + 95f, "City / Vehicle", cityVehicle, halfW - 24f)
-
-            // Right Card: Stay Info
-            val rightX = MARGIN + halfW + 12f
-            rect.set(rightX, y, PAGE_WIDTH - MARGIN, y + 114f)
-            canvas.drawRoundRect(rect, 8f, 8f, paints.fillSage)
-            canvas.drawRoundRect(rect, 8f, 8f, paints.strokeBorderStrong)
-            canvas.drawText("STAY DETAILS", rightX + 14f, y + 20f, paints.sectionGold)
-            drawField(canvas, paints, rightX + 14f, y + 38f, "Apartment Unit", "${entry.unitCode} (2BHK Furnished)", halfW - 24f)
-            drawField(canvas, paints, rightX + 14f, y + 68f, "Guests & Stay Type", "${entry.guestCount} guest${if (entry.guestCount == 1) "" else "s"}  ·  ${entry.stayType}", halfW - 24f)
-            drawField(canvas, paints, rightX + 14f, y + 95f, "Booking Source", entry.bookingSource, halfW - 24f)
-
-            y += 134f
-
-            // Itemized Charges Table Header
-            val colDesc = MARGIN + 12f
-            val colQty = MARGIN + 318f
-            val colRate = MARGIN + 388f
-            val colAmt = PAGE_WIDTH - MARGIN - 12f
-
-            canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + 26f, paints.fillGreen)
-            canvas.drawText("DESCRIPTION", colDesc, y + 17f, paints.tableHeader)
-            canvas.drawText("QTY", colQty, y + 17f, paints.tableHeader)
-            canvas.drawText("RATE", colRate, y + 17f, paints.tableHeader)
-            val amtHdr = "AMOUNT"
-            canvas.drawText(amtHdr, colAmt - paints.tableHeader.measureText(amtHdr), y + 17f, paints.tableHeader)
-            y += 26f
-
-            // Charge Line Item
-            val rowH = 54f
-            rect.set(MARGIN, y, PAGE_WIDTH - MARGIN, y + rowH)
-            canvas.drawRect(rect, paints.fillCream)
-            canvas.drawRect(rect, paints.strokeBorderMed)
-
-            canvas.drawText(
-                "2BHK Furnished Apartment Stay — Unit ${entry.unitCode}",
-                colDesc,
-                y + 20f,
-                paints.fieldValue
-            )
-            canvas.drawText(
-                "Check-in: ${Formatters.formatDate(entry.checkInEpochDay)}  ·  Check-out: ${Formatters.formatDate(entry.checkOutEpochDay)} (${entry.nights} night${if (entry.nights == 1L) "" else "s"})",
-                colDesc,
-                y + 36f,
-                paints.rowSecondary
-            )
-
-            val qtyText = if (entry.stayType == "Daily") {
-                "${entry.nights} night${if (entry.nights == 1L) "" else "s"}"
-            } else {
-                "1 ${entry.stayType.lowercase()}"
-            }
-            canvas.drawText(qtyText, colQty, y + 26f, paints.rowPrimary)
-
-            val perNight = PdfFormatUtils.computePerNightRate(entry)
-            val rateText = if (perNight != null) Formatters.formatInr(perNight) else "—"
-            canvas.drawText(rateText, colRate, y + 26f, paints.rowPrimary)
-
-            val totalAmtText = if (entry.totalAmount > 0.0) Formatters.formatInr(entry.totalAmount) else "—"
-            canvas.drawText(
-                totalAmtText,
-                colAmt - paints.fieldValue.measureText(totalAmtText),
-                y + 26f,
-                paints.fieldValue
-            )
-            y += rowH + 18f
-
-            // Totals Box (right-aligned)
-            val boxW = 248f
-            val boxLeft = PAGE_WIDTH - MARGIN - boxW
-            val boxH = 104f
-            rect.set(boxLeft, y, PAGE_WIDTH - MARGIN, y + boxH)
-            canvas.drawRoundRect(rect, 8f, 8f, paints.fillSage)
-            canvas.drawRoundRect(rect, 8f, 8f, paints.strokeBorderStrong)
-
-            val lblX = boxLeft + 14f
-            val valRightX = PAGE_WIDTH - MARGIN - 14f
-
-            canvas.drawText("Total Amount", lblX, y + 24f, paints.rowPrimary)
-            canvas.drawText(totalAmtText, valRightX - paints.rowPrimary.measureText(totalAmtText), y + 24f, paints.rowPrimary)
-
-            val paidLabel = "Paid (${entry.paymentMode})"
-            val paidAmt = Formatters.formatInr(entry.advancePaid)
-            canvas.drawText(paidLabel, lblX, y + 46f, paints.rowSecondary)
-            canvas.drawText(paidAmt, valRightX - paints.rowSecondary.measureText(paidAmt), y + 46f, paints.rowSecondary)
-
-            canvas.drawLine(lblX, y + 58f, valRightX, y + 58f, paints.strokeBorderMed)
-
-            val isPaid = entry.totalAmount > 0.0 && entry.balanceDue <= 0.0
-            val dueLabel = if (isPaid) "PAYMENT STATUS" else "BALANCE DUE"
-            val dueVal = if (isPaid) "PAID IN FULL" else Formatters.formatInr(entry.balanceDue)
-            val duePaint = if (isPaid) paints.kpiGreen else paints.kpiWarn
-            canvas.drawText(dueLabel, lblX, y + 83f, paints.kpiLabel)
-            canvas.drawText(dueVal, valRightX - duePaint.measureText(dueVal), y + 85f, duePaint)
-
-            // Payment Status stamp on left side
-            val leftStatusPaint = if (isPaid) paints.unitBold else paints.rowPaidWarn
-            canvas.drawText(
-                if (isPaid) "Thank you! Payment received in full."
-                else if (entry.advancePaid > 0.0) "Partial payment received via ${entry.paymentMode}."
-                else "Payment mode: ${entry.paymentMode}",
-                MARGIN,
-                y + 30f,
-                leftStatusPaint
-            )
-            if (entry.purposeOfVisit.isNotBlank()) {
-                canvas.drawText(
-                    "Purpose: ${PdfFormatUtils.ellipsize(entry.purposeOfVisit, 44)}",
-                    MARGIN,
-                    y + 48f,
-                    paints.rowSecondary
+            // Draw faded circular stamp watermark centered behind lower half first (text stays sharp on top)
+            val stampBmp = try {
+                android.graphics.BitmapFactory.decodeResource(
+                    context.resources,
+                    `in`.vkvspriyaresidency.register.R.drawable.vkv_stamp
                 )
+            } catch (_: Exception) {
+                null
             }
-            if (entry.notes.isNotBlank()) {
-                val wrapped = PdfFormatUtils.wrapText("Remarks: ${entry.notes}", maxCharsPerLine = 44, maxLines = 3)
-                wrapped.forEachIndexed { idx, line ->
-                    canvas.drawText(line, MARGIN, y + 66f + idx * 12f, paints.rowSecondary)
+            if (stampBmp != null) {
+                val wmSize = 310f
+                val wmLeft = (PAGE_WIDTH - wmSize) / 2f
+                val wmTop = 310f
+                val wmPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                    alpha = 38 // ~15% opacity matching INV0157 watermark
                 }
+                val src = Rect(0, 0, stampBmp.width, stampBmp.height)
+                val dst = RectF(wmLeft, wmTop, wmLeft + wmSize, wmTop + wmSize)
+                canvas.drawBitmap(stampBmp, src, dst, wmPaint)
             }
 
-            // Thank you & Authorized Signatory near bottom
-            val thankY = PAGE_HEIGHT - 122f
-            rect.set(MARGIN, thankY, PAGE_WIDTH - MARGIN, thankY + 34f)
-            canvas.drawRoundRect(rect, 6f, 6f, paints.fillCream)
-            canvas.drawRoundRect(rect, 6f, 6f, paints.strokeBorderThin)
-            canvas.drawText(
-                "Thank you for choosing VKV's Priya Residency! We hope you had a pleasant stay in Kochi.",
-                MARGIN + 14f,
-                thankY + 21f,
-                paints.noteText
-            )
+            try {
+                // Top-left brand & address block
+                var y = 44f
+                canvas.drawText("VKV 's Priya Residency", leftX, y, pBrand)
+                y += 21f
+                canvas.drawText("Kizhakkambalam", leftX, y, pBrand)
+                y += 16f
+                canvas.drawText("State highway,Kizhakkambalam Pattimattam", leftX, y, pAddr)
+                y += 13f
+                canvas.drawText("road,Near Karuna medicals, Kizhakkambalam", leftX, y, pAddr)
+                y += 13f
+                canvas.drawText("8606863931", leftX, y, pAddr)
 
-            val sigLineY = PAGE_HEIGHT - 58f
-            canvas.drawLine(PAGE_WIDTH - MARGIN - 210f, sigLineY, PAGE_WIDTH - MARGIN - 12f, sigLineY, paints.strokeSigLine)
-            canvas.drawText("Authorized Signatory · Jijo K", PAGE_WIDTH - MARGIN - 210f, sigLineY + 14f, paints.sigLabel)
+                // Top-right INVOICE block
+                val titleText = "INVOICE"
+                canvas.drawText(titleText, rightX - pInvoiceTitle.measureText(titleText), 46f, pInvoiceTitle)
 
-            drawFooter(canvas, paints, 1, generatedText)
+                var ry = 63f
+                canvas.drawText(invoiceNo, rightX - pInvoiceMeta.measureText(invoiceNo), ry, pInvoiceMeta)
+                ry += 15f
+                val poLine = if (options.poNumber.isNotBlank()) "PO Number: ${options.poNumber.trim()}" else "PO Number:"
+                canvas.drawText(poLine, rightX - pInvoiceMeta.measureText(poLine), ry, pInvoiceMeta)
+                ry += 15f
+                val dateLine = "Date: $invDateStr"
+                canvas.drawText(dateLine, rightX - pInvoiceMeta.measureText(dateLine), ry, pInvoiceMeta)
+                ry += 15f
+                val dueLine = "Due Date $dueDateStr"
+                canvas.drawText(dueLine, rightX - pInvoiceMeta.measureText(dueLine), ry, pInvoiceMeta)
+
+                // Bill To block
+                var by = 142f
+                canvas.drawText("Bill To: ${entry.guestName}", leftX, by, pBillToHead)
+                val subtitle = options.billToSubtitle.trim().ifBlank { entry.homeCity.trim() }
+                if (subtitle.isNotEmpty()) {
+                    by += 15f
+                    canvas.drawText(PdfFormatUtils.ellipsize(subtitle, 48), leftX, by, pBillToBody)
+                }
+                if (phoneFormatted.isNotEmpty()) {
+                    by += 15f
+                    canvas.drawText(phoneFormatted, leftX, by, pBillToBody)
+                }
+
+                // Table header bar (# | Items | Unit | Qty | Unit cost | Total)
+                val tableTop = (by + 20f).coerceAtLeast(194f)
+                val headerH = 26f
+                canvas.drawRect(leftX, tableTop, rightX, tableTop + headerH, pHeaderFill)
+
+                val colNum = leftX + 8f
+                val colItems = leftX + 38f
+                val colUnit = leftX + 225f
+                val colQty = leftX + 312f
+                val colRateCenter = leftX + 392f
+                val colTotalRight = rightX - 10f
+
+                val hy = tableTop + 17f
+                canvas.drawText("#", colNum, hy, pTh)
+                canvas.drawText("Items", colItems, hy, pTh)
+                canvas.drawText("Unit", colUnit, hy, pTh)
+                canvas.drawText("Qty", colQty, hy, pTh)
+                val rateHdr = "Unit cost"
+                canvas.drawText(rateHdr, colRateCenter - pTh.measureText(rateHdr) / 2f, hy, pTh)
+                val totHdr = "Total"
+                canvas.drawText(totHdr, colTotalRight - pTh.measureText(totHdr), hy, pTh)
+
+                // Row 1
+                val rowTop = tableTop + headerH + 16f
+                canvas.drawText("1", colNum, rowTop + 26f, pTd)
+                canvas.drawText("Stay at Apartment ${entry.unitCode}", colItems, rowTop, pTd)
+                canvas.drawText("Check in : $checkInStr", colItems, rowTop + 16f, pTd)
+                canvas.drawText("Check out : $checkOutStr", colItems, rowTop + 32f, pTd)
+                canvas.drawText("Stay at ${entry.unitCode}", colItems, rowTop + 47f, pTdSub)
+
+                canvas.drawText(unitLabel, colUnit, rowTop + 26f, pTd)
+                canvas.drawText(qtyNum.toString(), colQty + 6f, rowTop + 26f, pTd)
+                canvas.drawText(unitCostStr, colRateCenter - pTd.measureText(unitCostStr) / 2f, rowTop + 26f, pTd)
+                canvas.drawText(totalStr, colTotalRight - pTd.measureText(totalStr), rowTop + 26f, pTd)
+
+                // Bottom divider under row
+                val rowBottom = rowTop + 62f
+                canvas.drawLine(leftX, rowBottom, rightX, rowBottom, pDivider)
+
+                // Summary Section: Left "Total in words", Right Subtotal / Total
+                val sumTop = rowBottom + 20f
+                val wordsLines = PdfFormatUtils.wrapText("Total in words: $wordsText", maxCharsPerLine = 38, maxLines = 3)
+                wordsLines.forEachIndexed { idx, line ->
+                    val isFirstLine = idx == 0
+                    if (isFirstLine && line.startsWith("Total in words:")) {
+                        val prefix = "Total in words: "
+                        val rest = line.removePrefix(prefix)
+                        canvas.drawText(prefix, leftX, sumTop + idx * 14f, pBoldLabel)
+                        canvas.drawText(rest, leftX + pBoldLabel.measureText(prefix), sumTop + idx * 14f, pBody)
+                    } else {
+                        canvas.drawText(line, leftX, sumTop + idx * 14f, pBody)
+                    }
+                }
+
+                val subLblX = leftX + 286f
+                canvas.drawText("Subtotal", subLblX, sumTop, pBoldLabel)
+                canvas.drawText(totalStr, colTotalRight - pTd.measureText(totalStr), sumTop, pTd)
+
+                var totalsY = sumTop + 20f
+                canvas.drawLine(subLblX - 4f, totalsY, rightX, totalsY, pDivider)
+                totalsY += 18f
+                canvas.drawText("Total", subLblX, totalsY, pBoldLabel)
+                canvas.drawText(totalStr, colTotalRight - pBoldLabel.measureText(totalStr), totalsY, pBoldLabel)
+
+                // If partial advance paid, neatly note advance & balance due right beneath Total
+                if (entry.advancePaid > 0.0 && entry.balanceDue > 0.0) {
+                    totalsY += 16f
+                    val advStr = "-${PdfFormatUtils.formatInvoiceCurrency(entry.advancePaid)}"
+                    canvas.drawText("Advance Paid", subLblX, totalsY, pBody)
+                    canvas.drawText(advStr, colTotalRight - pBody.measureText(advStr), totalsY, pBody)
+                    totalsY += 16f
+                    val balStr = PdfFormatUtils.formatInvoiceCurrency(entry.balanceDue)
+                    canvas.drawText("Balance Due", subLblX, totalsY, pBoldLabel)
+                    canvas.drawText(balStr, colTotalRight - pBoldLabel.measureText(balStr), totalsY, pBoldLabel)
+                }
+
+                // Payment Info block (left) — exact bank details from attached template
+                val payTop = sumTop + 54f
+                var py = payTop
+                canvas.drawText("Payment Info", leftX, py, pBoldLabel)
+                py += 20f
+                canvas.drawText("Account Holder: JIJO K VARGHESE", leftX, py, pBody)
+                py += 15f
+                canvas.drawText("Account Number: 50100659066488", leftX, py, pBody)
+                py += 15f
+                canvas.drawText("IFSC: HDFC0007585", leftX, py, pBody)
+                py += 15f
+                canvas.drawText("Branch: PATTIMATTOM", leftX, py, pBody)
+                py += 15f
+                canvas.drawText("Account Type: Savings Account", leftX, py, pBody)
+
+                // Right-side Signatory & Small Stamp Seal
+                val signCenterX = rightX - 110f
+                if (stampBmp != null) {
+                    val miniSize = 54f
+                    val miniLeft = signCenterX - miniSize / 2f
+                    val miniTop = payTop + 14f
+                    val miniPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                        alpha = 215
+                    }
+                    canvas.drawBitmap(
+                        stampBmp,
+                        Rect(0, 0, stampBmp.width, stampBmp.height),
+                        RectF(miniLeft, miniTop, miniLeft + miniSize, miniTop + miniSize),
+                        miniPaint
+                    )
+                }
+                val signText = "VKV 's Priya Residency Kizhakkambalam"
+                val signLineTop = payTop + 74f
+                canvas.drawLine(signCenterX - 96f, signLineTop, signCenterX + 96f, signLineTop, pSigLine)
+                canvas.drawText(
+                    signText,
+                    signCenterX - pSignTitle.measureText(signText) / 2f,
+                    signLineTop + 14f,
+                    pSignTitle
+                )
+                canvas.drawText(
+                    invDateStr,
+                    signCenterX - pSignDate.measureText(invDateStr) / 2f,
+                    signLineTop + 28f,
+                    pSignDate
+                )
+
+                // Terms & Conditions block (exact wording from template)
+                var ty = py + 24f
+                canvas.drawText("Terms & Conditions:", leftX, ty, pBoldLabel)
+                ty += 16f
+                val termLines = listOf(
+                    "The stay is not a prepaid one,the security deposit can be put on hold/",
+                    "deducted from the total balance pending at the time of check out, on",
+                    "returning the apartment in the same condition as provided."
+                )
+                termLines.forEach { line ->
+                    canvas.drawText(line, leftX, ty, pBody)
+                    ty += 14f
+                }
+
+                // Computer generated invoice disclaimer
+                ty += 44f
+                canvas.drawText(
+                    "This is a computer generated invoice and does not require any other",
+                    leftX,
+                    ty,
+                    pBody
+                )
+                ty += 14f
+                canvas.drawText("signature.", leftX, ty, pBody)
+            } finally {
+                stampBmp?.recycle()
+            }
+
             doc.finishPage(page)
-
             BufferedOutputStream(FileOutputStream(destinationFile), IO_BUFFER_SIZE).use { out ->
                 doc.writeTo(out)
             }
